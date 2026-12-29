@@ -1,0 +1,108 @@
+{
+  "voice_id": "onwK4e9ZLuTAKqWW03F9",
+  "voice_name": "Daniel - Steady Broadcaster",
+  "model_id": "eleven_multilingual_v2",
+  "videos": {
+    "why-typescript": {
+      "lead_in": 0.4,
+      "tail_out": 0.8,
+      "beats": [
+        {
+          "id": "history",
+          "pad_after": 0.45,
+          "text": "JavaScript started in nineteen ninety-five as a quick scripting language for web browsers, and eventually grew to run almost everywhere. In twenty twelve, Microsoft released TypeScript, created by Anders Hejlsberg, adding a real type system on top of JavaScript without breaking the web."
+        },
+        {
+          "id": "standard",
+          "pad_after": 0.45,
+          "text": "Today, TypeScript is a modern web standard and one of the most widely used programming languages on earth. Because it compiles cleanly to standard JavaScript, the same skills carry across web interfaces, backend servers, desktop software, and developer tools."
+        },
+        {
+          "id": "types",
+          "pad_after": 0.45,
+          "text": "Its defining strength is static type checking. When you declare that a function expects a number and returns a number, TypeScript catches mistakes like passing text before your code ever runs, while giving your editor instant autocomplete and safe refactoring."
+        },
+        {
+          "id": "gradual",
+          "pad_after": 0.45,
+          "text": "TypeScript is also gradual and practical. Every valid JavaScript program is a valid starting point, type inference keeps everyday code clean, and strict guardrails scale smoothly from a ten-line script to a massive production codebase."
+        },
+        {
+          "id": "foundry",
+          "pad_after": 0.3,
+          "text": "In Foundry Protocol, you run TypeScript directly on your own machine with Bun. Start from one of four CPU cores, unlock the encircling System Bus and RAM, wire Databases and GPUs, and grow across scattered network nodes."
+        }
+      ]
+    },
+    "function-mapping": {
+      "lead_in": 0.3,
+      "tail_out": 0.6,
+      "beats": [
+        {
+          "id": "intro",
+          "pad_after": 0.35,
+          "text": "A mathematical function assigns exactly one output to each allowed input. Here, the rule doubles whatever enters."
+        },
+        {
+          "id": "first",
+          "pad_after": 0.45,
+          "text": "Send in four, apply the multiply by two rule, and eight comes out."
+        },
+        {
+          "id": "second",
+          "pad_after": 0.3,
+          "text": "Send in seven, apply the exact same rule, and the output is fourteen."
+        }
+      ]
+    },
+    "function-parts": {
+      "lead_in": 0.3,
+      "tail_out": 0.6,
+      "beats": [
+        {
+          "id": "header",
+          "pad_after": 0.4,
+          "text": "In TypeScript, we name the function, declare its parameter in orange, and annotate its type in blue: a number coming in, and a number coming out."
+        },
+        {
+          "id": "body",
+          "pad_after": 0.3,
+          "text": "Inside the braces, the return keyword sends the computed result back to the caller."
+        }
+      ]
+    },
+    "parallel-lanes": {
+      "lead_in": 0.3,
+      "tail_out": 0.6,
+      "beats": [
+        {
+          "id": "intro",
+          "pad_after": 0.3,
+          "text": "Compare serial work on top with parallel work below."
+        },
+        {
+          "id": "serial",
+          "pad_after": 0.35,
+          "text": "Serial execution finishes one item before starting the next, taking four separate steps."
+        },
+        {
+          "id": "parallel",
+          "pad_after": 0.3,
+          "text": "Parallel execution runs all four independent lanes together in a single step."
+        }
+      ]
+    }
+  },
+  "slides": {
+    "cpu-boot-core": "At the center of Node Zero sits a four-core CPU die, but only Core Zero boots online with three clock cycles. Its ALU evaluates expressions one cycle at a time without memory.",
+    "cpu-cores-unlock": "One core gives you only three cycles—barely enough to wake the three sleeping sibling cores beside it. Bringing all four center cores online expands your budget from three to twelve CPU cycles.",
+    "bus-ring-unlock": "Even with four cores online, bits cannot leave the die until you unlock the System Bus ring encircling the CPU. Address, data, and control lines govern how values move—and TypeScript static types act as the wire contract for those bits.",
+    "ram-ring-unlock": "With the System Bus live, declaring TypeScript variables writes typed sixty-four-bit values across the bus into the encircling RAM banks. Reading from RAM avoids recomputation, but RAM flushes clean on exit.",
+    "functions-stack": "Calling a function transfers a stack frame across the System Bus into RAM, runs instructions on the CPU cores, and pops the frame on return.",
+    "contracts-boundary": "External devices sit outside your local RAM ring behind an API boundary. Crossing outward requires a mathematical contract defining valid input domains, preconditions, guaranteed outputs, and rejections.",
+    "database-state": "Because RAM wipes when a process exits, durable state must cross the Storage Bus into the Database. Each read or write spends one CPU cycle in exchange for survival across restarts.",
+    "cpu-saturation-serial": "Sequential dependency chains belong on the four-core CPU. But with twelve cycles per wave, a sixteen-sensor burst saturates the CPU and demands parallel offload.",
+    "gpu-bus-parallel": "A GPU sits behind a dedicated PCIe GPU Bus with its own VRAM. Opening that bus and dispatching a pure kernel costs two CPU cycles flat, clearing sixteen readings across four SIMD lanes in four parallel waves.",
+    "scheduler-suitability": "Not everything belongs across the GPU Bus. Keep small jobs, sequential chains, and Database I/O on the CPU, and offload large uniform batches to unlock the continuous RTS loop and expand to scattered peer nodes."
+  }
+}

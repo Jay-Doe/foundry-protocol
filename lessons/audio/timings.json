@@ -1,0 +1,125 @@
+{
+  "why-typescript": {
+    "audio": "audio/why-typescript.m4a",
+    "lead_in": 0.4,
+    "tail_out": 0.8,
+    "total_duration": 101.66,
+    "beats": {
+      "history": {
+        "start": 0.4,
+        "duration": 21.409,
+        "end": 21.809,
+        "pad_after": 0.45,
+        "slot": 21.859
+      },
+      "standard": {
+        "start": 22.259,
+        "duration": 20.805,
+        "end": 43.064,
+        "pad_after": 0.45,
+        "slot": 21.255
+      },
+      "types": {
+        "start": 43.514,
+        "duration": 19.83,
+        "end": 63.344,
+        "pad_after": 0.45,
+        "slot": 20.28
+      },
+      "gradual": {
+        "start": 63.794,
+        "duration": 18.715,
+        "end": 82.509,
+        "pad_after": 0.45,
+        "slot": 19.165
+      },
+      "foundry": {
+        "start": 82.959,
+        "duration": 17.601,
+        "end": 100.56,
+        "pad_after": 0.3,
+        "slot": 17.901
+      }
+    }
+  },
+  "function-mapping": {
+    "audio": "audio/function-mapping.m4a",
+    "lead_in": 0.3,
+    "tail_out": 0.6,
+    "total_duration": 23.362,
+    "beats": {
+      "intro": {
+        "start": 0.3,
+        "duration": 9.288,
+        "end": 9.588,
+        "pad_after": 0.35,
+        "slot": 9.638
+      },
+      "first": {
+        "start": 9.938,
+        "duration": 6.687,
+        "end": 16.625,
+        "pad_after": 0.45,
+        "slot": 7.137
+      },
+      "second": {
+        "start": 17.075,
+        "duration": 5.387,
+        "end": 22.462,
+        "pad_after": 0.3,
+        "slot": 5.687
+      }
+    }
+  },
+  "function-parts": {
+    "audio": "audio/function-parts.m4a",
+    "lead_in": 0.3,
+    "tail_out": 0.6,
+    "total_duration": 20.083,
+    "beats": {
+      "header": {
+        "start": 0.3,
+        "duration": 12.26,
+        "end": 12.56,
+        "pad_after": 0.4,
+        "slot": 12.66
+      },
+      "body": {
+        "start": 12.96,
+        "duration": 6.223,
+        "end": 19.183,
+        "pad_after": 0.3,
+        "slot": 6.523
+      }
+    }
+  },
+  "parallel-lanes": {
+    "audio": "audio/parallel-lanes.m4a",
+    "lead_in": 0.3,
+    "tail_out": 0.6,
+    "total_duration": 19.544,
+    "beats": {
+      "intro": {
+        "start": 0.3,
+        "duration": 3.994,
+        "end": 4.294,
+        "pad_after": 0.3,
+        "slot": 4.294
+      },
+      "serial": {
+        "start": 4.594,
+        "duration": 8.034,
+        "end": 12.628,
+        "pad_after": 0.35,
+        "slot": 8.384
+      },
+      "parallel": {
+        "start": 12.978,
+        "duration": 5.666,
+        "end": 18.644,
+        "pad_after": 0.3,
+        "slot": 5.966
+      }
+    }
+  }
+}
