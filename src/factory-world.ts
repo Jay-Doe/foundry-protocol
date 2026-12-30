@@ -45,6 +45,7 @@ export function createFactoryWorld() {
   const amber = light(0xffb050);
   const green = light(0x65efbd);
   const teal = light(0x51d5ed);
+  const opticBlue = light(0x9acbff);
   const violet = light(0xa59cff);
   const red = light(0xe66563);
   const floor = metal(0x1d202d);
@@ -461,7 +462,47 @@ export function createFactoryWorld() {
   gpuUnit.animate.push(time => { gpuGlow.material.opacity = .48 + .16 * Math.sin(time * 2.8); });
   steam(gpuUnit, 1.0, 1.48, -.42, 0x8bccdc);
 
-  // External bus conduits from the System Bus Ring to Database (Storage Bus) and GPU Bus -> GPU (PCIe Bus).
+  // =========================================================================
+  // NODE 0 · EAST OUTER BAY: OPTIC ARRAY (COMPUTER VISION PERIPHERAL)
+  // =========================================================================
+  const cameraBay = place('camera', 1.9, 1.9);
+  const cameraUnit = facility(cameraBay, opticBlue, 1.15);
+  box(cameraBay, armor, 0, .30, 0, 1.42, .42, 1.42);
+  box(cameraBay, edge, 0, .54, 0, 1.50, .06, 1.50);
+  tank(cameraBay, dark, 0, .78, 0, .42, .42);
+  const cameraRing = halo(cameraUnit.power, opticBlue, 0, 1.02, 0, .44);
+  const cameraTurret = new THREE.Group();
+  cameraTurret.position.set(0, 1.08, 0);
+  cameraBay.add(cameraTurret);
+  box(cameraTurret, steel, 0, .14, 0, .56, .28, .66);
+  tank(cameraTurret, dark, 0, .14, .42, .18, .22).rotation.x = Math.PI / 2;
+  const lensGlowMesh = tank(cameraUnit.power, green, 0, 1.22, 0, .16, .08);
+  const scanBeam = new THREE.Mesh(
+    new THREE.ConeGeometry(.62, 1.55, 16, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0x9acbff,
+      transparent: true,
+      opacity: .16,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  scanBeam.position.set(0, .12, 1.05);
+  scanBeam.rotation.x = -Math.PI / 2;
+  const beamHolder = new THREE.Group();
+  beamHolder.position.set(0, 1.08, 0);
+  beamHolder.add(scanBeam);
+  cameraUnit.power.add(beamHolder);
+  cameraUnit.animate.push(time => {
+    const sweep = Math.sin(time * 1.1) * .72;
+    cameraTurret.rotation.y = sweep;
+    beamHolder.rotation.y = sweep;
+    cameraRing.scale.setScalar(.96 + .05 * Math.sin(time * 2.6));
+    lensGlowMesh.rotation.y = time * 1.5;
+  });
+  glow(cameraUnit.power, 0x9acbff, 0, 1.18, 0, 1.75).material.opacity = .42;
+
+  // External bus conduits from the System Bus Ring to Database (Storage Bus), GPU Bus -> GPU (PCIe Bus), and Vision Optic Array.
   const links: { pulses: THREE.Mesh[]; start: THREE.Vector3; end: THREE.Vector3; active: () => boolean }[] = [];
   function conduit(startPos: THREE.Vector3, endPos: THREE.Vector3, color: THREE.MeshBasicMaterial, active: () => boolean) {
     const start = startPos.clone().setY(.07);
@@ -480,6 +521,7 @@ export function createFactoryWorld() {
   conduit(new THREE.Vector3(0, 0, -busR), dbBay.position, violet, () => Boolean(currentState?.dbBus));
   conduit(new THREE.Vector3(0, 0, busR), gpuBusBay.position, teal, () => Boolean(currentState?.gpuBus));
   conduit(gpuBusBay.position, gpuBay.position, teal, () => Boolean(currentState?.gpuBus && currentState?.gpu));
+  conduit(new THREE.Vector3(busR, 0, 0), cameraBay.position, opticBlue, () => Boolean(currentState?.visionBus));
 
   // =========================================================================
   // SCATTERED PEER COMPUTE NODES (identical concentric layout — dormant!)
@@ -549,7 +591,7 @@ export function createFactoryWorld() {
     glow(scene, 0xee5247, x, .60, z, .72).material.opacity = .38;
   }
 
-  const facilities = [cpuUnit, busUnit, ramUnit, dbUnit, gpuBusUnit, gpuUnit];
+  const facilities = [cpuUnit, busUnit, ramUnit, dbUnit, gpuBusUnit, gpuUnit, cameraUnit];
   let previous: FoundryState | undefined;
   let openSince = -Infinity;
   let isRealtime = false;
@@ -566,6 +608,7 @@ export function createFactoryWorld() {
     dbUnit.power.visible = state.database;
     gpuBusUnit.power.visible = state.gpuBus;
     gpuUnit.power.visible = state.gpu;
+    cameraUnit.power.visible = state.vision;
     futurePad.visible = !state.gpu;
     isRealtime = state.realtime;
 
@@ -587,6 +630,7 @@ export function createFactoryWorld() {
       if (state.database && (dbUnlocked || newRecord)) dbUnit.ignition = time;
       if (state.gpuBus && (!before.gpuBus || state.gpuWavesTotal > before.gpuWavesTotal)) gpuBusUnit.ignition = time;
       if (state.gpu && (!before.gpu || state.gpuWavesTotal > before.gpuWavesTotal)) gpuUnit.ignition = time;
+      if (state.vision && (!before.vision || state.framesProcessed > before.framesProcessed)) cameraUnit.ignition = time;
     }
     previous = state;
   }

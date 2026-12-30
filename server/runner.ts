@@ -11,12 +11,33 @@ import {
   GPU_MIN_SUITABLE_BATCH,
   MAX_CPU_CORES,
   startProgram,
+  type BlobBox,
+  type ContactLabel,
   type FoundryState,
   type RamSlot,
   type RunTelemetry,
+  type VisionTrace,
   type Workload,
   type WorkloadTrace,
 } from '../src/foundry-core';
+import {
+  blobsScene,
+  captureScene,
+  contactScene,
+  edgesScene,
+  HIDDEN_SEEDS,
+  VISIBLE_SEEDS,
+} from '../src/vision-scenes';
+import {
+  boxesMatch,
+  buildConfusionMatrix,
+  detectBlobsRef,
+  histogram16,
+  meanBrightness,
+  simulateStream,
+  sobelFrame,
+  thresholdFrame,
+} from './vision-verify';
 import {
   isProjectPath,
   SYSTEM_API_PATH,
@@ -35,6 +56,7 @@ const docker = Bun.which('docker');
 const foundrySources = {
   core: Bun.file(new URL('../src/foundry-core.ts', import.meta.url)),
   sdk: Bun.file(new URL('../src/foundry-sdk.ts', import.meta.url)),
+  visionScenes: Bun.file(new URL('../src/vision-scenes.ts', import.meta.url)),
 };
 
 export const SCHEDULER_MISSION_WAVE: Workload[] = [
@@ -142,6 +164,142 @@ if (mode === "cpu-boot") {
     }
     emit("VERIFY", { hasFn: true, outputs });
   }
+} else if (mode === "vision-optic") {
+  const { captureScene, HIDDEN_SEEDS, VISIBLE_SEEDS } = await import("./vision-scenes.ts");
+  const hasFn = typeof mod.meanBrightness === "function";
+  const seeds = [VISIBLE_SEEDS.optic, ...HIDDEN_SEEDS.optic];
+  emit("VERIFY", {
+    hasFn,
+    results: hasFn ? seeds.map(seed => ({ seed, output: mod.meanBrightness(captureScene(seed)) })) : [],
+  });
+} else if (mode === "vision-histogram") {
+  const { captureScene, VISIBLE_SEEDS } = await import("./vision-scenes.ts");
+  const hasFn = typeof mod.analyzeCpu === "function";
+  emit("VERIFY", {
+    hasFn,
+    visibleSeed: VISIBLE_SEEDS.histogram,
+    report: mod.report ?? (hasFn ? mod.analyzeCpu(captureScene(VISIBLE_SEEDS.histogram)) : null),
+  });
+} else if (mode.startsWith("vision-histogram-probe:")) {
+  emit("VERIFY", {
+    hasFn: typeof mod.analyzeCpu === "function",
+    report: mod.report ?? null,
+  });
+} else if (mode === "vision-pixel-kernel") {
+  const { captureScene, HIDDEN_SEEDS, VISIBLE_SEEDS } = await import("./vision-scenes.ts");
+  const hasKernel = typeof mod.thresholdKernel === "function";
+  const seeds = [VISIBLE_SEEDS.histogram, ...HIDDEN_SEEDS.histogram];
+  emit("VERIFY", {
+    hasKernel,
+    results: hasKernel ? seeds.map(seed => {
+      const f = captureScene(seed);
+      return { seed, pixels: f.pixels.map((px: number) => mod.thresholdKernel(px)) };
+    }) : [],
+  });
+} else if (mode === "vision-edges") {
+  const { edgesScene, sampleWindow3x3, HIDDEN_SEEDS, VISIBLE_SEEDS } = await import("./vision-scenes.ts");
+  const hasKernel = typeof mod.sobelKernel === "function";
+  const seeds = [VISIBLE_SEEDS.edges[0], ...HIDDEN_SEEDS.edges];
+  emit("VERIFY", {
+    hasKernel,
+    results: hasKernel ? seeds.map(seed => {
+      const { frame } = edgesScene(seed);
+      const pixels: number[] = [];
+      for (let y = 0; y < frame.height; y++) {
+        for (let x = 0; x < frame.width; x++) {
+          pixels.push(mod.sobelKernel(sampleWindow3x3(frame, x, y)));
+        }
+      }
+      return { seed, pixels };
+    }) : [],
+  });
+} else if (mode === "vision-blobs") {
+  const { blobsScene, HIDDEN_SEEDS, VISIBLE_SEEDS } = await import("./vision-scenes.ts");
+  const hasFn = typeof mod.findBlobs === "function";
+  const seeds = [VISIBLE_SEEDS.blobs[0], ...HIDDEN_SEEDS.blobs];
+  emit("VERIFY", {
+    hasFn,
+    results: hasFn ? seeds.map(seed => {
+      const { frame } = blobsScene(seed);
+      return { seed, boxes: mod.findBlobs(frame, 128) };
+    }) : [],
+  });
+} else if (mode === "vision-stream") {
+  const { HIDDEN_SEEDS } = await import("./vision-scenes.ts");
+  const hasFn = typeof mod.enqueueFrame === "function";
+  if (!hasFn) {
+    emit("VERIFY", { hasFn: false });
+  } else {
+    const runSim = (policy: "drop-oldest" | "drop-newest", bursty: boolean) => {
+      const capacity = 4;
+      let queue: { seed: number; arrivedAt: number }[] = [];
+      const processed: number[] = [];
+      const latencies: number[] = [];
+      let dropped = 0;
+      let queueMax = 0;
+      let tick = 0;
+      let cursor = 0;
+      const seeds = HIDDEN_SEEDS.stream;
+      while (cursor < seeds.length || queue.length > 0) {
+        tick += 100;
+        const arrivals = bursty && tick === 200 ? 6 : bursty && tick === 400 ? 5 : 1;
+        for (let i = 0; i < arrivals && cursor < seeds.length; i++) {
+          const incoming = seeds[cursor++]!;
+          const res = mod.enqueueFrame(queue.map(q => q.seed), incoming, capacity, policy);
+          if (!res || !Array.isArray(res.queue) || res.queue.length > capacity) {
+            return { processed, dropped, queueMax: Math.max(queueMax, res?.queue?.length ?? capacity + 1), p95LatencyMs: 9999, valid: false };
+          }
+          queue = res.queue.map((s: number) => queue.find(q => q.seed === s) ?? { seed: s, arrivedAt: tick });
+          if (res.dropped !== null) dropped += 1;
+          queueMax = Math.max(queueMax, queue.length);
+        }
+        const next = queue.shift();
+        if (next) {
+          processed.push(next.seed);
+          latencies.push(tick - next.arrivedAt);
+        }
+      }
+      latencies.sort((a, b) => a - b);
+      const p95 = latencies.length ? latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * 0.95))]! : 0;
+      return { processed, dropped, queueMax, p95LatencyMs: p95, valid: true };
+    };
+    const oldestDropCheck = mod.enqueueFrame([1, 2, 3, 4], 5, 4, "drop-oldest");
+    const newestDropCheck = mod.enqueueFrame([1, 2, 3, 4], 5, 4, "drop-newest");
+    emit("VERIFY", {
+      hasFn: true,
+      oldestDropCheck,
+      newestDropCheck,
+      nominal: runSim("drop-oldest", false),
+      burstOldest: runSim("drop-oldest", true),
+      burstNewest: runSim("drop-newest", true),
+    });
+  }
+} else if (mode === "vision-classify") {
+  const { contactScene } = await import("./vision-scenes.ts");
+  const hasAll = typeof mod.extractFeatures === "function" &&
+    typeof mod.train === "function" &&
+    typeof mod.predict === "function";
+  if (!hasAll) {
+    emit("VERIFY", { hasAll: false });
+  } else {
+    const trainSet = Array.from({ length: 24 }, (_, i) => contactScene(201 + i, (["debris", "drone", "intruder"] as const)[i % 3]));
+    const testSet = Array.from({ length: 30 }, (_, i) => contactScene(301 + i, (["debris", "drone", "intruder"] as const)[i % 3]));
+    const modelA = mod.train(trainSet);
+    const modelB = mod.train(trainSet);
+    const deterministic = JSON.stringify(modelA) === JSON.stringify(modelB);
+    const pairs = testSet.map(sample => ({
+      expected: sample.label,
+      predicted: mod.predict(modelA, mod.extractFeatures(sample.frame, sample.blob)),
+    }));
+    const preview = testSet[0]!;
+    emit("VERIFY", {
+      hasAll: true,
+      deterministic,
+      pairs,
+      previewSeed: preview.frame.seed,
+      previewBlob: { ...preview.blob, label: pairs[0]?.predicted },
+    });
+  }
 }
 `;
 }
@@ -157,15 +315,21 @@ function systemModuleStub() {
     '  gpu,',
     '  provision,',
     '  requestPort,',
+    '  vision,',
     '  wakeCore,',
+    '  type BlobBox,',
     '  type BusAck,',
     '  type BusConfig,',
     '  type BusFrame,',
     '  type BusOp,',
     '  type BusStatus,',
+    '  type ContactLabel,',
+    '  type ContactSample,',
+    '  type Frame,',
     '  type HardwareTarget,',
     '  type PortAck,',
     '  type PortRequest,',
+    '  type Window3x3,',
     '  type Workload,',
     '} from "../.foundry/foundry-sdk.ts";',
     '',
@@ -238,7 +402,11 @@ async function stageLocalWorkspace(
   foundry: FoundryState,
   verifyScript?: string,
 ) {
-  const [core, sdk] = await Promise.all([foundrySources.core.text(), foundrySources.sdk.text()]);
+  const [core, sdk, visionScenes] = await Promise.all([
+    foundrySources.core.text(),
+    foundrySources.sdk.text(),
+    foundrySources.visionScenes.text(),
+  ]);
   const dir = await mkdtemp(path.join(os.tmpdir(), 'foundry-protocol-'));
   await mkdir(path.join(dir, 'src'), { recursive: true, mode: 0o700 });
   await mkdir(path.join(dir, '.foundry'), { recursive: true, mode: 0o700 });
@@ -247,6 +415,7 @@ async function stageLocalWorkspace(
   }
   await Bun.write(path.join(dir, '.foundry/foundry-core.ts'), core);
   await Bun.write(path.join(dir, '.foundry/foundry-sdk.ts'), sdk);
+  await Bun.write(path.join(dir, '.foundry/vision-scenes.ts'), visionScenes);
   await Bun.write(path.join(dir, '.foundry/state.json'), JSON.stringify(foundry));
   await Bun.write(path.join(dir, SYSTEM_API_PATH), systemModuleStub());
   if (verifyScript) {
@@ -260,6 +429,7 @@ async function execLocal(
   command: string[],
   foundry: FoundryState,
   verifyScript?: string,
+  extraEnv?: Record<string, string>,
 ): Promise<RawExecResult> {
   const dir = await stageLocalWorkspace(files, foundry, verifyScript);
   const bunBin = process.execPath;
@@ -271,6 +441,7 @@ async function execLocal(
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     NO_COLOR: '1',
     FOUNDRY_STATE_PATH: path.join(dir, '.foundry/state.json'),
+    ...(extraEnv ?? {}),
   };
   try {
     return await spawnBounded(actualCmd, dir, env);
@@ -281,12 +452,13 @@ async function execLocal(
 
 const DOCKER_STAGE_AND_RUN = `
   import { mkdir } from "node:fs/promises";
-  const { files, command, foundry, core, sdk, apiPath, systemStub, verifyScript } = await Bun.stdin.json();
+  const { files, command, foundry, core, sdk, visionScenes, apiPath, systemStub, verifyScript } = await Bun.stdin.json();
   await mkdir("src", { mode: 0o700 });
   await mkdir(".foundry", { mode: 0o700 });
   for (const [file, contents] of Object.entries(files)) await Bun.write(file, contents);
   await Bun.write(".foundry/foundry-core.ts", core);
   await Bun.write(".foundry/foundry-sdk.ts", sdk);
+  await Bun.write(".foundry/vision-scenes.ts", visionScenes);
   await Bun.write(".foundry/state.json", JSON.stringify(foundry));
   await Bun.write(apiPath, systemStub);
   if (verifyScript) await Bun.write(".foundry/verify.ts", verifyScript);
@@ -300,10 +472,16 @@ async function execDocker(
   command: string[],
   foundry: FoundryState,
   verifyScript?: string,
+  extraEnv?: Record<string, string>,
 ): Promise<RawExecResult> {
   if (!docker) throw new RunnerUnavailable('Install Docker to run with FOUNDRY_RUNNER=docker.');
-  const [core, sdk] = await Promise.all([foundrySources.core.text(), foundrySources.sdk.text()]);
+  const [core, sdk, visionScenes] = await Promise.all([
+    foundrySources.core.text(),
+    foundrySources.sdk.text(),
+    foundrySources.visionScenes.text(),
+  ]);
   const name = `foundry-protocol-${crypto.randomUUID()}`;
+  const dockerExtraEnv = Object.entries(extraEnv ?? {}).map(([k, v]) => `--env=${k}=${v}`);
   const create = Bun.spawn([docker, 'create', '--name', name, '--label', 'app=foundry-protocol',
     '--pull=never', '-i', '--init', '--network=none', '--read-only', '--log-driver=none',
     '--user=65534:65534', '--cap-drop=ALL', '--security-opt=no-new-privileges',
@@ -312,6 +490,7 @@ async function execDocker(
     '--tmpfs=/work:rw,noexec,nosuid,nodev,size=4m,mode=1777',
     '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=4m,mode=1777',
     '--workdir=/work', '--env=HOME=/work', '--env=NO_COLOR=1', '--env=FOUNDRY_STATE_PATH=/work/.foundry/state.json',
+    ...dockerExtraEnv,
     '--entrypoint=/usr/local/bin/bun', IMAGE, '--no-install', '-e', DOCKER_STAGE_AND_RUN,
   ], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', signal: AbortSignal.timeout(4_000) });
 
@@ -321,7 +500,7 @@ async function execDocker(
     }
     const child = Bun.spawn([docker, 'start', '--attach', '--interactive', name], {
       stdin: new Blob([JSON.stringify({
-        files, command, foundry, core, sdk,
+        files, command, foundry, core, sdk, visionScenes,
         apiPath: SYSTEM_API_PATH, systemStub: systemModuleStub(), verifyScript,
       })]),
       stdout: 'pipe', stderr: 'pipe',
@@ -388,6 +567,8 @@ function expectedWorkloadOutput(job: Workload, dbBefore: Record<string, number>)
       return job.deltas.reduce((acc, d) => acc + d, job.seed);
     case 'io':
       return (dbBefore[job.key] ?? 0) + job.delta;
+    case 'frame':
+      return 64;
   }
 }
 
@@ -463,7 +644,9 @@ function replayProtocol(
           ? job.values.length
           : job.kind === 'sequential'
             ? job.deltas.length
-            : 1;
+            : job.kind === 'frame'
+              ? 64
+              : 1;
 
         const target: WorkloadTrace['target'] = gpuCalls > 0
           ? 'gpu'
@@ -514,6 +697,11 @@ function replayProtocol(
               suitable = false;
               note = `Run small ${items}-item batch on CPU via cpu.compute.`;
             }
+          }
+        } else if (job.kind === 'frame') {
+          if (gpuCalls < 1 && session.visionCaptures < 1) {
+            suitable = false;
+            note = 'Capture via vision.capture or dispatch pixels across the GPU Bus.';
           }
         }
 
@@ -572,6 +760,7 @@ type Executor = (
   command: string[],
   foundry: FoundryState,
   verifyScript?: string,
+  extraEnv?: Record<string, string>,
 ) => Promise<RawExecResult>;
 
 async function executeMissionCommand(
@@ -985,6 +1174,326 @@ async function executeMissionCommand(
         telemetry.summary = `Wave settled: CPU ${telemetry.cpuCyclesUsed}/${session.cycleBudget} cycles, GPU ${telemetry.gpuWaves} SIMD waves, 0 unsuitable dispatches.`;
       } else {
         notes.push('Fix every ✗ job above: offload parallel-batch >= 4 over GPU Bus to GPU; keep small, tiny batches, sequential chains, and DB I/O on CPU.');
+      }
+      break;
+    }
+
+    case 'vision-optic': {
+      const results = (verify?.results as { seed: number; output: unknown }[] | undefined) ?? [];
+      const checked = results.map(({ seed, output }) => {
+        const frame = captureScene(seed);
+        const expected = meanBrightness(frame);
+        return { seed, frame, expected, output, ok: output === expected };
+      });
+      const visible = captureScene(VISIBLE_SEEDS.optic);
+      telemetry.vision = {
+        missionId: mission.id,
+        frames: checked.map(c => ({ seed: c.seed, width: c.frame.width, height: c.frame.height, ok: c.ok })),
+        rawFrame: visible,
+        cpuPixelCycles: session.cpuPixelCycles,
+        gpuStencilWaves: session.gpuStencilWaves,
+      };
+      const allOk = checked.length === 3 && checked.every(c => c.ok);
+      if (session.foundry.visionBus && session.foundry.vision && session.visionCaptures >= 1 && allOk && telemetry.cpuCyclesUsed <= 4) {
+        matched = true;
+        telemetry.summary = `Optic Array online · mean brightness verified across ${checked.length} frames (${telemetry.cpuCyclesUsed}/${session.cycleBudget} cyc).`;
+        notes.push(
+          `OPTIC ARRAY ONLINE: Vision Bus (protocol 6, 12V) + ${session.visionCaptures} capture ✓`,
+          ...checked.map(c => `  seed ${c.seed}: mean = ${String(c.output)} (expected ${c.expected}) ${c.ok ? '✓' : '✗'}`),
+        );
+      } else if (!session.foundry.visionBus || !session.foundry.vision) {
+        notes.push('Open the Vision Optic Bus with requestPort({ target: "vision", protocol: 6, voltage: 12 }) and call provision("vision").');
+      } else if (session.visionCaptures < 1) {
+        notes.push('Capture a frame from the Optic Array using vision.capture(101).');
+      } else if (telemetry.cpuCyclesUsed > 4) {
+        notes.push(`Budget exceeded for V1: used ${telemetry.cpuCyclesUsed} cycles (limit 4).`);
+      } else {
+        notes.push('meanBrightness(frame) must sum frame.pixels row-major (y * width + x) and return Math.round(sum / pixels.length).');
+        for (const c of checked) notes.push(`  seed ${c.seed}: got ${String(c.output)}, expected ${c.expected}`);
+      }
+      break;
+    }
+
+    case 'vision-histogram': {
+      const visibleFrame = captureScene(VISIBLE_SEEDS.histogram);
+      const visibleTruth = histogram16(visibleFrame, 128);
+      const report = verify?.report as { histogram?: unknown; brightCount?: unknown } | null | undefined;
+      const histOk = Array.isArray(report?.histogram) &&
+        report.histogram.length === 16 &&
+        report.histogram.every((v, i) => v === visibleTruth.histogram[i]);
+      const countOk = report?.brightCount === visibleTruth.brightCount;
+
+      const hiddenResults: { seed: number; ok: boolean; error?: string }[] = [];
+      for (const seed of HIDDEN_SEEDS.histogram) {
+        const probeRaw = await executor(
+          files,
+          command,
+          { ...initial, visionBus: true, vision: true },
+          buildVerifyScript(targetFile, `vision-histogram-probe:${seed}`),
+          { FOUNDRY_PROBE_SEED: String(seed) },
+        );
+        const probeParsed = parseProtocol(probeRaw);
+        const probeReplay = replayProtocol({ ...initial, visionBus: true, vision: true }, probeParsed.frames);
+        if (probeRaw.exitCode !== 0 || probeReplay.error) {
+          hiddenResults.push({ seed, ok: false, error: probeReplay.error ?? probeParsed.stderr.trim() });
+          continue;
+        }
+        const pr = probeReplay.verify?.report as { histogram?: unknown; brightCount?: unknown } | null | undefined;
+        const truth = histogram16(captureScene(seed), 128);
+        const ok = Array.isArray(pr?.histogram) &&
+          pr.histogram.length === 16 &&
+          pr.histogram.every((v, i) => v === truth.histogram[i]) &&
+          pr?.brightCount === truth.brightCount;
+        hiddenResults.push({ seed, ok });
+      }
+
+      const trace: VisionTrace = {
+        missionId: mission.id,
+        frames: [
+          { seed: VISIBLE_SEEDS.histogram, width: visibleFrame.width, height: visibleFrame.height, ok: histOk && countOk },
+          ...hiddenResults.map(h => ({ seed: h.seed, width: 8, height: 8, ok: h.ok })),
+        ],
+        rawFrame: visibleFrame,
+        processedFrame: thresholdFrame(visibleFrame, 128),
+        histogram: Array.isArray(report?.histogram) ? (report.histogram as number[]) : visibleTruth.histogram,
+        threshold: 128,
+        cpuPixelCycles: session.cpuPixelCycles,
+        gpuStencilWaves: session.gpuStencilWaves,
+      };
+      telemetry.vision = trace;
+
+      const hiddenOk = hiddenResults.every(h => h.ok);
+      if (session.cpuPixelCycles >= 8 && histOk && countOk && hiddenOk) {
+        matched = true;
+        telemetry.summary = `CPU pixel scan verified (${telemetry.cpuCyclesUsed}/${session.cycleBudget} cyc) — one 8×8 pass takes 8 cyc, so a 2nd pass overflows!`;
+        notes.push(
+          `CPU PIXEL SCAN: ${session.cpuPixelCycles} cycles spent on 8×8 pass @ 8 px/cyc (${telemetry.cpuCyclesUsed}/${session.cycleBudget} total) ✓`,
+          `  brightCount (>= 128): ${visibleTruth.brightCount} · 16 histogram bins sum = 64 ✓`,
+          '  Note: calling cpu.scan twice in one wave would cost 16/12 cycles (OVERFLOW) → offload to GPU next!',
+        );
+      } else if (session.cpuPixelCycles < 8) {
+        notes.push(`Scan the 8×8 frame using cpu.scan(frame, (px, x, y) => { ... }) so pixel work is metered (${session.cpuPixelCycles}/8 px-cycles).`);
+      } else if (!histOk || !countOk) {
+        notes.push(`Expected 16-bin histogram summing to 64 and brightCount=${visibleTruth.brightCount} (got ${String(report?.brightCount)}).`);
+      } else {
+        notes.push(`Hidden frame verification failed: ${hiddenResults.filter(h => !h.ok).map(h => `seed ${h.seed}${h.error ? ` (${h.error})` : ''}`).join(', ')}`);
+      }
+      break;
+    }
+
+    case 'vision-pixel-kernel': {
+      const results = (verify?.results as { seed: number; pixels: number[] }[] | undefined) ?? [];
+      const checked = results.map(({ seed, pixels }) => {
+        const frame = captureScene(seed);
+        const truth = thresholdFrame(frame, 128);
+        const ok = Array.isArray(pixels) && pixels.length === truth.pixels.length && pixels.every((v, i) => v === truth.pixels[i]);
+        return { seed, frame, truth, ok };
+      });
+      const visible = captureScene(VISIBLE_SEEDS.histogram);
+      const visibleThreshold = thresholdFrame(visible, 128);
+      const usedGpuOnly = session.gpuCalls >= 1 && session.gpuItems >= 64 && session.cpuPixelCycles === 0 && session.gpuUnsuitableCalls === 0;
+      telemetry.vision = {
+        missionId: mission.id,
+        frames: checked.map(c => ({ seed: c.seed, width: c.frame.width, height: c.frame.height, ok: c.ok })),
+        rawFrame: visible,
+        processedFrame: visibleThreshold,
+        histogram: histogram16(visible, 128).histogram,
+        threshold: 128,
+        cpuPixelCycles: session.cpuPixelCycles,
+        gpuStencilWaves: session.gpuStencilWaves,
+      };
+      if (usedGpuOnly && checked.length === 3 && checked.every(c => c.ok)) {
+        matched = true;
+        telemetry.summary = `GPU point kernel cleared 64 pixels in ${session.gpuWaves} SIMD waves for ${session.gpuDispatchCycles} CPU cycles (saved 6 cycles vs CPU scan!).`;
+        notes.push(
+          `GPU POINT KERNEL: ${session.gpuItems} px → ${session.gpuWaves} waves (${session.gpuDispatchCycles} CPU dispatch cyc, 0 unsuitable) ✓`,
+          ...checked.map(c => `  seed ${c.seed}: thresholded 64/64 px ✓`),
+        );
+      } else if (session.cpuPixelCycles > 0) {
+        notes.push('Remove cpu.scan — dispatch the threshold kernel over the GPU Bus using gpu.map(frame.pixels, thresholdKernel).');
+      } else if (!usedGpuOnly) {
+        notes.push('Dispatch all 64 pixels with gpu.map(frame.pixels, thresholdKernel) (0 unsuitable calls).');
+      } else {
+        notes.push('thresholdKernel(px) must return px >= 128 ? 255 : 0 for every pixel.');
+      }
+      break;
+    }
+
+    case 'vision-edges': {
+      const results = (verify?.results as { seed: number; pixels: number[] }[] | undefined) ?? [];
+      const checked = results.map(({ seed, pixels }) => {
+        const { frame } = edgesScene(seed);
+        const truth = sobelFrame(frame);
+        const ok = Array.isArray(pixels) && pixels.length === truth.pixels.length && pixels.every((v, i) => v === truth.pixels[i]);
+        return { seed, frame, truth, ok };
+      });
+      const visible = edgesScene(VISIBLE_SEEDS.edges[0]).frame;
+      const visibleEdges = sobelFrame(visible);
+      telemetry.vision = {
+        missionId: mission.id,
+        frames: checked.map(c => ({ seed: c.seed, width: c.frame.width, height: c.frame.height, ok: c.ok })),
+        rawFrame: visible,
+        processedFrame: visibleEdges,
+        edgeFrame: visibleEdges,
+        cpuPixelCycles: session.cpuPixelCycles,
+        gpuStencilWaves: session.gpuStencilWaves,
+      };
+      if (session.gpuStencilCalls >= 1 && session.gpuStencilWaves >= 16 && checked.length === 6 && checked.every(c => c.ok)) {
+        matched = true;
+        telemetry.summary = `Sobel 3×3 stencil verified across ${checked.length} frames (${session.gpuStencilWaves} SIMD waves + 1 halo cycle).`;
+        notes.push(
+          `GPU STENCIL (3×3 Sobel + edge-replicated halo): ${session.gpuStencilWaves} waves ✓`,
+          ...checked.map(c => `  seed ${c.seed}: 64/64 gradient pixels matched ✓`),
+        );
+      } else if (session.gpuStencilCalls < 1) {
+        notes.push('Dispatch sobelKernel via gpu.stencil(frame, sobelKernel) so the 3×3 halo transfer is metered.');
+      } else {
+        const failed = checked.filter(c => !c.ok).map(c => c.seed);
+        notes.push(`Sobel output mismatch on seeds [${failed.join(', ')}]. Use Gx = [-1,0,1,-2,0,2,-1,0,1], Gy = [-1,-2,-1,0,0,0,1,2,1], clamp(round(hypot(Gx, Gy)), 0, 255).`);
+      }
+      break;
+    }
+
+    case 'vision-blobs': {
+      const results = (verify?.results as { seed: number; boxes: unknown }[] | undefined) ?? [];
+      const checked = results.map(({ seed, boxes }) => {
+        const { frame } = blobsScene(seed);
+        const truth = detectBlobsRef(frame, 128);
+        return { seed, frame, truth, ok: boxesMatch(boxes, truth) };
+      });
+      const visible = blobsScene(VISIBLE_SEEDS.blobs[0]).frame;
+      const visibleBoxes = detectBlobsRef(visible, 128);
+      if (session.gpuCalls > 0) {
+        session.gpuUnsuitableCalls += session.gpuCalls;
+        telemetry.gpuUnsuitableCalls = session.gpuUnsuitableCalls;
+      }
+      telemetry.vision = {
+        missionId: mission.id,
+        frames: checked.map(c => ({ seed: c.seed, width: c.frame.width, height: c.frame.height, ok: c.ok })),
+        rawFrame: visible,
+        processedFrame: thresholdFrame(visible, 128),
+        detections: visibleBoxes,
+        cpuPixelCycles: session.cpuPixelCycles,
+        gpuStencilWaves: session.gpuStencilWaves,
+      };
+      if (session.gpuCalls > 0) {
+        notes.push('SUITABILITY VIOLATION: connected-component flood-fill is sequential (neighbor depends on neighbor). Remove gpu.* calls and run findBlobs on CPU.');
+      } else if (checked.length === 5 && checked.every(c => c.ok)) {
+        matched = true;
+        telemetry.summary = `Connected-component labelling verified across ${checked.length} noisy frames on CPU (${visibleBoxes.length} blobs in preview).`;
+        notes.push(
+          `CPU CONNECTED COMPONENTS (4-connected BFS): ${checked.length}/${checked.length} frames exact ✓`,
+          ...checked.map(c => `  seed ${c.seed}: ${c.truth.length} blobs [${c.truth.map(b => `(${b.x},${b.y} ${b.w}×${b.h} a=${b.area})`).join(', ')}]`),
+        );
+      } else {
+        const failed = checked.filter(c => !c.ok).map(c => c.seed);
+        notes.push(`Blob bounding boxes mismatched on seeds [${failed.join(', ')}]. Return 4-connected { x, y, w, h, area } sorted by (y, x) using threshold >= 128.`);
+      }
+      break;
+    }
+
+    case 'vision-stream': {
+      const oldestCheck = verify?.oldestDropCheck as { queue?: number[]; dropped?: number | null } | undefined;
+      const newestCheck = verify?.newestDropCheck as { queue?: number[]; dropped?: number | null } | undefined;
+      const nominal = verify?.nominal as { processed: number[]; dropped: number; queueMax: number; p95LatencyMs: number; valid: boolean } | undefined;
+      const burstOldest = verify?.burstOldest as { processed: number[]; dropped: number; queueMax: number; p95LatencyMs: number; valid: boolean } | undefined;
+      const burstNewest = verify?.burstNewest as { processed: number[]; dropped: number; queueMax: number; p95LatencyMs: number; valid: boolean } | undefined;
+
+      const oldestOk = Boolean(
+        oldestCheck && oldestCheck.dropped === 1 &&
+        Array.isArray(oldestCheck.queue) && oldestCheck.queue.join(',') === '2,3,4,5',
+      );
+      const newestOk = Boolean(
+        newestCheck && newestCheck.dropped === 5 &&
+        Array.isArray(newestCheck.queue) && newestCheck.queue.join(',') === '1,2,3,4',
+      );
+      const total = HIDDEN_SEEDS.stream.length;
+      const nominalRatio = nominal ? nominal.processed.length / total : 0;
+      const capOk = Boolean(nominal?.valid && burstOldest?.valid && burstNewest?.valid &&
+        nominal.queueMax <= 4 && burstOldest.queueMax <= 4 && burstNewest.queueMax <= 4);
+      const refBurst = simulateStream(
+        (q, item, cap, policy) => {
+          if (q.length < cap) return { queue: [...q, item], dropped: null };
+          return policy === 'drop-oldest'
+            ? { queue: [...q.slice(1), item], dropped: q[0] ?? null }
+            : { queue: [...q], dropped: item };
+        },
+        HIDDEN_SEEDS.stream, 4, 'drop-oldest', true,
+      );
+      const latencyOk = Boolean(burstOldest && burstOldest.p95LatencyMs <= Math.max(400, refBurst.p95LatencyMs));
+      const preview = captureScene(VISIBLE_SEEDS.stream);
+      telemetry.vision = {
+        missionId: mission.id,
+        frames: [{ seed: VISIBLE_SEEDS.stream, width: preview.width, height: preview.height, ok: oldestOk && newestOk && capOk }],
+        rawFrame: preview,
+        cpuPixelCycles: session.cpuPixelCycles,
+        gpuStencilWaves: session.gpuStencilWaves,
+        queue: {
+          capacity: 4,
+          dropped: burstOldest?.dropped ?? 0,
+          processed: nominal?.processed.length ?? 0,
+          total,
+          p95LatencyMs: burstOldest?.p95LatencyMs ?? 0,
+          policy: 'drop-oldest',
+        },
+      };
+      if (oldestOk && newestOk && capOk && nominalRatio >= 0.95 && latencyOk) {
+        matched = true;
+        telemetry.summary = `Stream queue verified · nominal ${(nominalRatio * 100).toFixed(0)}% processed · burst p95 ${burstOldest!.p95LatencyMs} ms (cap 4).`;
+        notes.push(
+          `FRAME STREAM BACKPRESSURE (10 fps · capacity 4):`,
+          `  nominal: ${nominal!.processed.length}/${total} processed (${(nominalRatio * 100).toFixed(0)}%), maxQ=${nominal!.queueMax} ✓`,
+          `  burst drop-oldest: dropped=${burstOldest!.dropped}, p95=${burstOldest!.p95LatencyMs} ms ✓`,
+          `  burst drop-newest: dropped=${burstNewest!.dropped}, p95=${burstNewest!.p95LatencyMs} ms ✓`,
+        );
+      } else if (!oldestOk || !newestOk) {
+        notes.push('Implement both policies when queue.length >= capacity: "drop-oldest" removes queue[0] and appends item; "drop-newest" keeps queue and drops item.');
+      } else if (!capOk) {
+        notes.push('Queue length must never exceed capacity (4).');
+      } else {
+        notes.push(`Stream gate failed: nominal processed ${(nominalRatio * 100).toFixed(0)}% (need ≥ 95%), burst p95 ${burstOldest?.p95LatencyMs ?? '?'} ms.`);
+      }
+      break;
+    }
+
+    case 'vision-classify': {
+      const hasAll = Boolean(verify?.hasAll);
+      const deterministic = Boolean(verify?.deterministic);
+      const usesNonDet = /\bMath\.random\s*\(|\bDate\.now\s*\(/.test(source);
+      const pairs = (verify?.pairs as { expected: ContactLabel; predicted: ContactLabel }[] | undefined) ?? [];
+      const { matrix, accuracy } = buildConfusionMatrix(pairs);
+      const previewSeed = (verify?.previewSeed as number | undefined) ?? VISIBLE_SEEDS.contacts[0];
+      const previewScene = contactScene(previewSeed);
+      const previewBlob = (verify?.previewBlob as BlobBox | undefined) ?? previewScene.blob;
+      telemetry.vision = {
+        missionId: mission.id,
+        frames: [{ seed: previewSeed, width: previewScene.frame.width, height: previewScene.frame.height, ok: accuracy >= 0.9 }],
+        rawFrame: previewScene.frame,
+        edgeFrame: sobelFrame(previewScene.frame),
+        detections: [previewBlob],
+        confusion: matrix,
+        accuracy,
+        cpuPixelCycles: session.cpuPixelCycles,
+        gpuStencilWaves: session.gpuStencilWaves,
+      };
+      if (usesNonDet) {
+        notes.push('Determinism violation: remove Math.random() and Date.now() so training produces identical weights on every run.');
+      } else if (!hasAll) {
+        notes.push('Export extractFeatures(frame, blob), train(samples), and predict(model, features).');
+      } else if (!deterministic) {
+        notes.push('train(samples) returned different models across two identical runs. Keep training purely deterministic.');
+      } else if (accuracy >= 0.9 && pairs.length === 30) {
+        matched = true;
+        telemetry.summary = `Contact classifier verified · ${(accuracy * 100).toFixed(0)}% held-out accuracy (30 unseen contacts, deterministic).`;
+        notes.push(
+          `CONTACT CLASSIFIER (held-out 30 unseen frames): accuracy = ${(accuracy * 100).toFixed(1)}% ✓`,
+          `  confusion [debris, drone, intruder]:`,
+          `    debris:   [${matrix[0]!.join(', ')}]`,
+          `    drone:    [${matrix[1]!.join(', ')}]`,
+          `    intruder: [${matrix[2]!.join(', ')}]`,
+        );
+      } else {
+        notes.push(`Held-out accuracy is ${(accuracy * 100).toFixed(1)}% (need ≥ 90%). Try features [area, aspect = w/h, edgeDensity] with nearest-centroid distance.`);
       }
       break;
     }

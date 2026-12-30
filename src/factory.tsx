@@ -3,6 +3,7 @@ import {
   BroadcastIcon,
   CpuIcon,
   DatabaseIcon,
+  EyeIcon,
   FastForwardIcon,
   GitBranchIcon,
   GraphicsCardIcon,
@@ -33,12 +34,14 @@ export interface RtsControls {
   onToggleSpeed: () => void;
 }
 
-export function Factory({ foundry, focusDevice, paused, telemetry, rts }: {
+export function Factory({ foundry, focusDevice, paused, telemetry, rts, onOpenVisionPanel, visionActive }: {
   foundry: FoundryState;
   focusDevice: Mission['device'];
   paused: boolean;
   telemetry?: RunTelemetry;
   rts?: RtsControls;
+  onOpenVisionPanel?: () => void;
+  visionActive?: boolean;
 }) {
   const { canvas, positions, unavailable, view, navigate } = useFactoryViewport(foundry, paused);
   const devices = [
@@ -48,6 +51,7 @@ export function Factory({ foundry, focusDevice, paused, telemetry, rts }: {
     { id: 'database', label: 'Database', icon: DatabaseIcon, status: foundry.database ? 'Online' : foundry.dbBus ? 'Bus open' : 'Offline' },
     { id: 'gpuBus', label: 'GPU Bus (PCIe)', icon: PlugsConnectedIcon, status: foundry.gpuBus ? 'Online' : 'Offline' },
     { id: 'gpu', label: `GPU (${GPU_LANES} lanes)`, icon: GraphicsCardIcon, status: foundry.gpu ? 'Online' : 'Offline' },
+    { id: 'camera', label: 'Optic Array', icon: EyeIcon, status: foundry.vision ? 'Online' : foundry.visionBus ? 'Bus open' : 'Offline' },
   ] as const;
 
   const remoteMarkers = [
@@ -92,6 +96,17 @@ export function Factory({ foundry, focusDevice, paused, telemetry, rts }: {
             <span className={`feed-state ${paused || unavailable ? 'is-paused' : ''}`}>
               <i />{unavailable ? 'Map view' : paused ? 'Paused' : foundry.realtime ? 'RTS Live' : 'Step mode'}
             </span>
+            {onOpenVisionPanel && (
+              <button
+                type="button"
+                className={`vision-hud-btn${visionActive ? ' is-open' : ''}`}
+                title="Open Optic Array Vision inspector"
+                onClick={onOpenVisionPanel}
+              >
+                <EyeIcon size={13} weight={foundry.vision ? 'fill' : 'regular'} />
+                <span>Vision{foundry.framesProcessed > 0 ? ` · ${foundry.framesProcessed}` : ''}</span>
+              </button>
+            )}
             {foundry.realtime && rts && (
               <div className={`rts-bar${rts.lastOk ? '' : ' is-degraded'}`} role="region" aria-label="Real-time RTS controls">
                 <span className="rts-wave">WAVE #{rts.waveNumber}{rts.lastOk ? '' : ' · DEGRADED'}</span>

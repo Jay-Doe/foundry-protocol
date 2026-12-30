@@ -1,17 +1,52 @@
 export const CYCLES_PER_CORE = 3;
 export const MAX_CPU_CORES = 4;
 export const CPU_CYCLES = CYCLES_PER_CORE * MAX_CPU_CORES;
+export const CPU_PIXELS_PER_CYCLE = 8;
 export const GPU_LANES = 4;
 export const GPU_DISPATCH_CYCLES = 2;
+export const GPU_HALO_CYCLES = 1;
 export const GPU_MIN_SUITABLE_BATCH = 4;
+export const VISION_PROTOCOL = 6;
+export const VISION_MAX_DIM = 16;
 
 const MAX_VALUE = 1_000_000;
 const MIN_VALUE = -1_000_000;
 const MAX_RECORDS = 32;
 const MAX_GPU_ITEMS = 64;
+export const MAX_GPU_STENCIL_ITEMS = 256;
 
-export type HardwareTarget = 'database' | 'gpu';
+export type HardwareTarget = 'database' | 'gpu' | 'vision';
 export type BusOp = 'READ' | 'WRITE';
+export type ContactLabel = 'debris' | 'drone' | 'intruder';
+
+export interface Frame {
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: readonly number[];
+  readonly seed?: number;
+}
+
+export type Window3x3 = readonly [
+  nw: number, n: number, ne: number,
+  w: number, c: number, e: number,
+  sw: number, s: number, se: number,
+];
+
+export interface BlobBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  area: number;
+  label?: ContactLabel;
+}
+
+export interface ContactSample {
+  readonly seed: number;
+  readonly frame: Frame;
+  readonly blob: BlobBox;
+  readonly label?: ContactLabel;
+}
 
 export interface BusConfig {
   addressBits: number;
@@ -55,7 +90,8 @@ export type Workload =
   | { id: string; kind: 'small'; values: number[] }
   | { id: string; kind: 'sequential'; seed: number; deltas: number[] }
   | { id: string; kind: 'io'; key: string; delta: number }
-  | { id: string; kind: 'parallel-batch'; values: number[] };
+  | { id: string; kind: 'parallel-batch'; values: number[] }
+  | { id: string; kind: 'frame'; seed: number };
 
 export interface RamSlot {
   address: string;
@@ -74,7 +110,7 @@ export interface BusTrace {
 export interface WorkloadTrace {
   id: string;
   kind: Workload['kind'];
-  target: 'cpu' | 'gpu' | 'cpu+db' | 'none';
+  target: 'cpu' | 'gpu' | 'cpu+db' | 'vision' | 'none';
   items: number;
   cpuCycles: number;
   gpuWaves: number;
@@ -83,6 +119,22 @@ export interface WorkloadTrace {
   expected: number;
   ok: boolean;
   note?: string;
+}
+
+export interface VisionTrace {
+  missionId?: string;
+  frames: { seed: number; width: number; height: number; ok: boolean }[];
+  rawFrame?: Frame;
+  processedFrame?: Frame;
+  edgeFrame?: Frame;
+  cpuPixelCycles: number;
+  gpuStencilWaves: number;
+  histogram?: number[];
+  threshold?: number;
+  detections?: BlobBox[];
+  confusion?: number[][];
+  accuracy?: number;
+  queue?: { capacity: number; dropped: number; processed: number; total: number; p95LatencyMs: number; policy?: string };
 }
 
 export interface RunTelemetry {
@@ -102,6 +154,7 @@ export interface RunTelemetry {
   workloads: WorkloadTrace[];
   overload: boolean;
   summary?: string;
+  vision?: VisionTrace;
 }
 
 export interface FoundryState {
@@ -115,6 +168,9 @@ export interface FoundryState {
   gpuBus: boolean;
   gpu: boolean;
   realtime: boolean;
+  visionBus: boolean;
+  vision: boolean;
+  framesProcessed: number;
   cyclesLeft: number;
   records: Record<string, number>;
   wavesSettled: number;
@@ -137,10 +193,39 @@ export function initialFoundry(): FoundryState {
     gpuBus: false,
     gpu: false,
     realtime: false,
+    visionBus: false,
+    vision: false,
+    framesProcessed: 0,
     cyclesLeft: CYCLES_PER_CORE,
     records: {},
     wavesSettled: 0,
     gpuWavesTotal: 0,
+  };
+}
+
+/**
+ * Validated FoundryState preset for dev-mode direct Vision testing.
+ * Keeps `visionBus` and `vision` off for V1 so the handshake gate itself stays testable.
+ */
+export function devVisionFoundry(opticOnline: boolean): FoundryState {
+  return {
+    cpuCores: MAX_CPU_CORES,
+    bus: true,
+    ram: true,
+    functions: true,
+    dbBus: true,
+    database: true,
+    cpuVerified: true,
+    gpuBus: true,
+    gpu: true,
+    realtime: true,
+    visionBus: opticOnline,
+    vision: opticOnline,
+    framesProcessed: 0,
+    cyclesLeft: CPU_CYCLES,
+    records: { 'audit-total': 1 },
+    wavesSettled: 1,
+    gpuWavesTotal: 4,
   };
 }
 
@@ -152,16 +237,13 @@ function recordKey(key: unknown): key is string {
   return typeof key === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(key);
 }
 
-export function validFoundry(value: unknown): value is FoundryState {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const state = value as Partial<FoundryState>;
+function validBaseFoundry(state: Partial<FoundryState>): boolean {
   const records = state.records;
   if (!records || typeof records !== 'object' || Array.isArray(records)) return false;
   const entries = Object.entries(records);
   if (!integer(state.cpuCores, 1, MAX_CPU_CORES)) return false;
   const budget = state.cpuCores * CYCLES_PER_CORE;
-  return Object.keys(state).length === 14 &&
-    typeof state.bus === 'boolean' &&
+  return typeof state.bus === 'boolean' &&
     typeof state.ram === 'boolean' &&
     typeof state.functions === 'boolean' &&
     typeof state.dbBus === 'boolean' &&
@@ -177,6 +259,43 @@ export function validFoundry(value: unknown): value is FoundryState {
     entries.every(([key, amount]) => recordKey(key) && integer(amount, MIN_VALUE, MAX_VALUE));
 }
 
+export function validFoundry(value: unknown): value is FoundryState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const state = value as Partial<FoundryState>;
+  return Object.keys(state).length === 17 &&
+    validBaseFoundry(state) &&
+    typeof state.visionBus === 'boolean' &&
+    typeof state.vision === 'boolean' &&
+    integer(state.framesProcessed, 0, MAX_VALUE);
+}
+
+/** Upgrade a strict v4 (14-key) FoundryState snapshot to v5 (17 keys), or return undefined if invalid. */
+export function migrateFoundry(value: unknown): FoundryState | undefined {
+  if (validFoundry(value)) return value;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const state = value as Partial<FoundryState>;
+  if (Object.keys(state).length !== 14 || !validBaseFoundry(state)) return undefined;
+  return {
+    cpuCores: state.cpuCores!,
+    bus: state.bus!,
+    ram: state.ram!,
+    functions: state.functions!,
+    dbBus: state.dbBus!,
+    database: state.database!,
+    cpuVerified: state.cpuVerified!,
+    gpuBus: state.gpuBus!,
+    gpu: state.gpu!,
+    realtime: state.realtime!,
+    visionBus: false,
+    vision: false,
+    framesProcessed: 0,
+    cyclesLeft: state.cyclesLeft!,
+    records: { ...state.records! },
+    wavesSettled: state.wavesSettled!,
+    gpuWavesTotal: state.gpuWavesTotal!,
+  };
+}
+
 export interface ProgramSession {
   foundry: FoundryState;
   cycleBudget: number;
@@ -184,6 +303,7 @@ export interface ProgramSession {
   busBuffer: Map<number, number>;
   busTransfers: BusTrace[];
   cpuSteps: number;
+  cpuPixelCycles: number;
   dbReads: number;
   dbWrites: number;
   gpuCalls: number;
@@ -191,6 +311,10 @@ export interface ProgramSession {
   gpuWaves: number;
   gpuDispatchCycles: number;
   gpuUnsuitableCalls: number;
+  gpuStencilCalls: number;
+  gpuStencilWaves: number;
+  visionCaptures: number;
+  visionSeeds: number[];
 }
 
 export function startProgram(state: FoundryState): ProgramSession {
@@ -208,6 +332,7 @@ export function startProgram(state: FoundryState): ProgramSession {
     busBuffer: new Map(),
     busTransfers: [],
     cpuSteps: 0,
+    cpuPixelCycles: 0,
     dbReads: 0,
     dbWrites: 0,
     gpuCalls: 0,
@@ -215,6 +340,10 @@ export function startProgram(state: FoundryState): ProgramSession {
     gpuWaves: 0,
     gpuDispatchCycles: 0,
     gpuUnsuitableCalls: 0,
+    gpuStencilCalls: 0,
+    gpuStencilWaves: 0,
+    visionCaptures: 0,
+    visionSeeds: [],
   };
 }
 
@@ -233,7 +362,7 @@ export function applyFoundryCall(session: ProgramSession, call: unknown): unknow
     throw new Error('Invalid system API call.');
   }
   const { foundry: state } = session;
-  const [name, arg1, arg2] = call;
+  const [name, arg1, arg2, arg3, arg4] = call;
 
   switch (name) {
     case 'wakeCore': {
@@ -273,93 +402,103 @@ export function applyFoundryCall(session: ProgramSession, call: unknown): unknow
 
     case 'busTransfer': {
       if (!state.bus) {
-        throw new Error('System Bus ring is offline. Call configureBus(...) before transferring frames.');
+        throw new Error('System Bus ring is offline. Call configureBus first.');
       }
       if (call.length !== 2 || !arg1 || typeof arg1 !== 'object' || Array.isArray(arg1)) {
-        throw new Error('Bus contract violation: busTransfer expects a BusFrame object.');
+        throw new Error('Bus frame violation: busTransfer expects { address, op, data? }.');
       }
       const frame = arg1 as Partial<BusFrame>;
-      if (!integer(frame.address, 0, 255)) {
-        throw new Error('Bus contract rejected: address must be an integer from 0 to 255.');
+      if (!integer(frame.address, 0, 65_535)) {
+        throw new Error('Bus frame rejected: address must be an integer in 0..65535 (16-bit).');
       }
-      if (frame.op !== 'READ' && frame.op !== 'WRITE') {
-        throw new Error('Bus contract rejected: op must be "READ" or "WRITE".');
-      }
-      spendCycles(session, 1, `bus ${frame.op} 0x${frame.address.toString(16).padStart(2, '0')}`);
       if (frame.op === 'WRITE') {
         if (!integer(frame.data, MIN_VALUE, MAX_VALUE)) {
-          throw new Error(`Bus WRITE requires an integer data payload between ${MIN_VALUE} and ${MAX_VALUE}.`);
+          throw new Error('Bus frame rejected: WRITE requires an integer data value.');
         }
+        spendCycles(session, 1, `Bus WRITE @${frame.address}`);
         session.busBuffer.set(frame.address, frame.data);
         session.busTransfers.push({ op: 'WRITE', address: frame.address, data: frame.data });
         return { ok: true, address: frame.address, op: 'WRITE', data: frame.data } satisfies BusAck;
       }
-      const value = session.busBuffer.get(frame.address) ?? 0;
-      session.busTransfers.push({ op: 'READ', address: frame.address, data: value });
-      return { ok: true, address: frame.address, op: 'READ', data: value } satisfies BusAck;
+      if (frame.op === 'READ') {
+        spendCycles(session, 1, `Bus READ @${frame.address}`);
+        const value = session.busBuffer.get(frame.address) ?? 0;
+        session.busTransfers.push({ op: 'READ', address: frame.address, data: value });
+        return { ok: true, address: frame.address, op: 'READ', data: value } satisfies BusAck;
+      }
+      throw new Error('Bus frame rejected: op must be "READ" or "WRITE".');
     }
 
     case 'requestPort': {
-      if (!state.functions) {
-        throw new Error('Complete Mission 05 (Functions) before opening external API ports off the System Bus.');
-      }
       if (call.length !== 2 || !arg1 || typeof arg1 !== 'object' || Array.isArray(arg1)) {
-        throw new Error('Boundary contract violation: requestPort expects a PortRequest object.');
+        throw new Error('Boundary violation: requestPort expects a PortRequest object.');
       }
       const req = arg1 as Partial<PortRequest>;
-      if (req.target !== 'database' && req.target !== 'gpu') {
-        throw new Error('Boundary contract rejected: target must be "database" or "gpu".');
+      if (req.target !== 'database' && req.target !== 'gpu' && req.target !== 'vision') {
+        throw new Error('Contract rejected: target must be "database", "gpu", or "vision".');
       }
-      if (!integer(req.voltage, 1, 12)) {
-        throw new Error('Boundary contract rejected: voltage must be a whole number from 1 to 12.');
+      if (typeof req.voltage !== 'number' || !Number.isFinite(req.voltage) || req.voltage < 1 || req.voltage > 12) {
+        throw new Error('Contract rejected: voltage must be within 1..12V.');
       }
       if (req.target === 'database') {
         if (req.protocol !== 2) {
-          throw new Error('Boundary contract rejected: database Storage Bus requires protocol 2.');
+          throw new Error('Contract rejected: database Storage Bus requires protocol 2.');
         }
-        spendCycles(session, 1, 'Storage Bus handshake');
+        spendCycles(session, 1, 'Database Storage Bus port negotiation');
         state.dbBus = true;
         return { ok: true, target: 'database', protocol: 2 } satisfies PortAck;
       }
-      if (!state.database || !state.cpuVerified) {
-        throw new Error('Engineering gate locked: verify Database persistence and sequential CPU workloads before opening the GPU PCIe Bus.');
+      if (req.target === 'gpu') {
+        if (!state.database) {
+          throw new Error('Bring the Database online before wiring the GPU PCIe Bus.');
+        }
+        if (req.protocol !== 4) {
+          throw new Error('Contract rejected: GPU PCIe Bus requires protocol 4.');
+        }
+        spendCycles(session, 1, 'GPU PCIe Bus port negotiation');
+        state.gpuBus = true;
+        return { ok: true, target: 'gpu', protocol: 4 } satisfies PortAck;
       }
-      if (req.protocol !== 4) {
-        throw new Error('Boundary contract rejected: GPU PCIe Bus requires protocol 4.');
+      if (!state.gpu || !state.realtime) {
+        throw new Error('Complete Mission 10 (GPU + live scheduler) before opening the Vision Optic Bus.');
       }
-      spendCycles(session, 1, 'GPU PCIe Bus handshake');
-      state.gpuBus = true;
-      return { ok: true, target: 'gpu', protocol: 4 } satisfies PortAck;
+      if (req.protocol !== VISION_PROTOCOL) {
+        throw new Error(`Contract rejected: Vision Optic Bus requires protocol ${VISION_PROTOCOL}.`);
+      }
+      if (req.voltage !== 12) {
+        throw new Error('Contract rejected: Vision Optic Bus requires regulated 12V power.');
+      }
+      spendCycles(session, 1, 'Vision Optic Bus port negotiation');
+      state.visionBus = true;
+      return { ok: true, target: 'vision', protocol: VISION_PROTOCOL } satisfies PortAck;
     }
 
     case 'dbGet': {
       if (!state.dbBus) {
-        throw new Error('Database Storage Bus is offline. Cross the boundary contract in Mission 06 first.');
+        throw new Error('Database Storage Bus is offline. Call requestPort({ target: "database", protocol: 2, voltage }) first.');
       }
       if (call.length !== 2 || !recordKey(arg1)) {
-        throw new Error('Database key must be lowercase letters, digits, or hyphens (1–32 chars, starting with a letter).');
+        throw new Error('db.get expects a lowercase key (letters, digits, hyphens, max 32 chars).');
       }
       spendCycles(session, 1, `db.get("${arg1}")`);
       session.dbReads += 1;
-      return Object.hasOwn(state.records, arg1) ? state.records[arg1] : undefined;
+      return Object.prototype.hasOwnProperty.call(state.records, arg1) ? state.records[arg1] : undefined;
     }
 
     case 'dbSet': {
       if (!state.dbBus) {
-        throw new Error('Database Storage Bus is offline. Cross the boundary contract in Mission 06 first.');
+        throw new Error('Database Storage Bus is offline. Open the Storage Bus contract before writing.');
       }
-      if (call.length !== 3 || !recordKey(arg1)) {
-        throw new Error('Database key must be lowercase letters, digits, or hyphens (1–32 chars, starting with a letter).');
+      if (call.length !== 3 || !recordKey(arg1) || !integer(arg2, MIN_VALUE, MAX_VALUE)) {
+        throw new Error('db.set expects (key, integer) within valid bounds.');
       }
-      if (!integer(arg2, MIN_VALUE, MAX_VALUE)) {
-        throw new Error(`Database value must be a whole number between ${MIN_VALUE} and ${MAX_VALUE}.`);
-      }
-      if (!Object.hasOwn(state.records, arg1) && Object.keys(state.records).length >= MAX_RECORDS) {
-        throw new Error(`Database capacity reached (${MAX_RECORDS} keys).`);
+      if (!Object.prototype.hasOwnProperty.call(state.records, arg1) && Object.keys(state.records).length >= MAX_RECORDS) {
+        throw new Error(`Database record cap reached (${MAX_RECORDS}).`);
       }
       spendCycles(session, 1, `db.set("${arg1}")`);
-      session.dbWrites += 1;
       state.records[arg1] = arg2;
+      state.database = true;
+      session.dbWrites += 1;
       return arg2;
     }
 
@@ -381,17 +520,59 @@ export function applyFoundryCall(session: ProgramSession, call: unknown): unknow
       return true;
     }
 
+    case 'cpuScan': {
+      if (call.length !== 3 && call.length !== 4) {
+        throw new Error('cpu.scan expects a valid Frame.');
+      }
+      const w = arg1;
+      const h = arg2;
+      if (!integer(w, 1, VISION_MAX_DIM) || !integer(h, 1, VISION_MAX_DIM)) {
+        throw new Error(`cpu.scan frame dimensions must be 1..${VISION_MAX_DIM}.`);
+      }
+      const pixels = w * h;
+      const cost = Math.ceil(pixels / CPU_PIXELS_PER_CYCLE);
+      spendCycles(session, cost, `cpu.scan(${w}x${h} = ${pixels} px @ ${CPU_PIXELS_PER_CYCLE} px/cyc)`);
+      session.cpuPixelCycles += cost;
+      session.cpuSteps += cost;
+      if (integer(arg3, 0, MAX_VALUE)) session.visionSeeds.push(arg3);
+      return { pixels, cycles: cost };
+    }
+
     case 'provision': {
-      if (call.length !== 2 || arg1 !== 'gpu') {
-        throw new Error('Available hardware to provision: "gpu".');
+      if (call.length !== 2 || (arg1 !== 'gpu' && arg1 !== 'vision')) {
+        throw new Error('Available hardware to provision: "gpu", "vision".');
       }
-      if (!state.gpuBus) {
-        throw new Error('GPU PCIe Bus is offline. Open the GPU Bus with requestPort({ target: "gpu", protocol: 4, voltage: 12 }) first.');
+      if (arg1 === 'gpu') {
+        if (!state.gpuBus) {
+          throw new Error('GPU PCIe Bus is offline. Open the GPU Bus with requestPort({ target: "gpu", protocol: 4, voltage: 12 }) first.');
+        }
+        if (state.gpu) return true;
+        spendCycles(session, 1, 'GPU device provisioning over PCIe');
+        state.gpu = true;
+        return true;
       }
-      if (state.gpu) return true;
-      spendCycles(session, 1, 'GPU device provisioning over PCIe');
-      state.gpu = true;
+      if (!state.visionBus) {
+        throw new Error(`Vision Optic Bus is offline. Open it with requestPort({ target: "vision", protocol: ${VISION_PROTOCOL}, voltage: 12 }) first.`);
+      }
+      if (state.vision) return true;
+      spendCycles(session, 1, 'Optic Array provisioning over Vision Bus');
+      state.vision = true;
       return true;
+    }
+
+    case 'visionCapture': {
+      if (!state.vision) {
+        throw new Error('Optic Array is offline. Open the Vision Bus and call provision("vision") before capturing frames.');
+      }
+      const seed = call.length === 1 ? 101 : arg1;
+      if (!integer(seed, 0, MAX_VALUE)) {
+        throw new Error('vision.capture seed must be a non-negative integer.');
+      }
+      spendCycles(session, 1, `vision.capture(seed=${seed})`);
+      session.visionCaptures += 1;
+      session.visionSeeds.push(seed);
+      state.framesProcessed = Math.min(MAX_VALUE, state.framesProcessed + 1);
+      return { seed };
     }
 
     case 'gpuDispatch': {
@@ -412,6 +593,34 @@ export function applyFoundryCall(session: ProgramSession, call: unknown): unknow
       }
       state.gpuWavesTotal = Math.min(MAX_VALUE, state.gpuWavesTotal + waves);
       return { waves, lanes: GPU_LANES, suitable: arg1 >= GPU_MIN_SUITABLE_BATCH };
+    }
+
+    case 'gpuStencil': {
+      if (!state.gpu) {
+        throw new Error('GPU is offline. Open the GPU Bus and call provision("gpu") before dispatching stencil kernels.');
+      }
+      const w = arg1;
+      const h = arg2;
+      const radius = arg3;
+      if (!integer(w, 1, VISION_MAX_DIM) || !integer(h, 1, VISION_MAX_DIM) || radius !== 1) {
+        throw new Error(`gpu.stencil expects frame dimensions 1..${VISION_MAX_DIM} and 3x3 radius 1.`);
+      }
+      const total = w * h;
+      if (total > MAX_GPU_STENCIL_ITEMS) {
+        throw new Error(`gpu.stencil supports up to ${MAX_GPU_STENCIL_ITEMS} pixels.`);
+      }
+      const cost = GPU_DISPATCH_CYCLES + GPU_HALO_CYCLES;
+      spendCycles(session, cost, `gpu.stencil(${w}x${h} + halo transfer)`);
+      const waves = Math.ceil(total / GPU_LANES);
+      session.gpuCalls += 1;
+      session.gpuStencilCalls += 1;
+      session.gpuItems += total;
+      session.gpuWaves += waves;
+      session.gpuStencilWaves += waves;
+      session.gpuDispatchCycles += cost;
+      if (integer(arg4, 0, MAX_VALUE)) session.visionSeeds.push(arg4);
+      state.gpuWavesTotal = Math.min(MAX_VALUE, state.gpuWavesTotal + waves);
+      return { waves, lanes: GPU_LANES, haloCycles: GPU_HALO_CYCLES };
     }
 
     default:

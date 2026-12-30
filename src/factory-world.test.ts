@@ -104,20 +104,25 @@ describe('factory rendering', () => {
 
       // At spawn: ONLY Core 0 (1 of 4 center cores) is online!
       expect([0, 1, 2, 3].map(i => corePowered(i)?.visible)).toEqual([true, false, false, false]);
-      // Encircling Bus, encircling RAM, Database, GPU Bus, and GPU all start offline!
-      expect(localSites.map(id => powered(id)?.visible)).toEqual([true, false, false, false, false, false]);
+      // Encircling Bus, encircling RAM, Database, GPU Bus, GPU, and Optic Array all start offline!
+      expect(localSites.map(id => powered(id)?.visible)).toEqual([true, false, false, false, false, false, false]);
       expect(state).toEqual(initialFoundry());
 
       // Unlock all 4 CPU cores -> System Bus -> encircling RAM
       world.update({ ...state, cpuCores: 4, bus: true, ram: true }, .6, true);
       world.animate(1);
       expect([0, 1, 2, 3].map(i => corePowered(i)?.visible)).toEqual([true, true, true, true]);
-      expect(localSites.map(id => powered(id)?.visible)).toEqual([true, true, true, false, false, false]);
+      expect(localSites.map(id => powered(id)?.visible)).toEqual([true, true, true, false, false, false, false]);
 
-      // Unlock Database, GPU PCIe Bus, and GPU
+      // Unlock Database, GPU PCIe Bus, and GPU (Optic Array stays dark until Vision I handshake)
       world.update({ ...state, cpuCores: 4, bus: true, ram: true, dbBus: true, database: true, gpuBus: true, gpu: true, realtime: true }, 1, false);
       world.animate(1);
-      expect(localSites.map(id => powered(id)?.visible)).toEqual([true, true, true, true, true, true]);
+      expect(localSites.map(id => powered(id)?.visible)).toEqual([true, true, true, true, true, true, false]);
+
+      // Unlock Optic Array (Vision I)
+      world.update({ ...state, cpuCores: 4, bus: true, ram: true, dbBus: true, database: true, gpuBus: true, gpu: true, realtime: true, visionBus: true, vision: true }, 1.2, true);
+      world.animate(1.4);
+      expect(localSites.map(id => powered(id)?.visible)).toEqual([true, true, true, true, true, true, true]);
 
       // Scattered peer nodes & distributed systems stay dormant during Stage 1
       for (const remote of remoteSites) {

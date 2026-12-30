@@ -91,6 +91,113 @@
           "text": "Parallel execution runs all four independent lanes together in a single step."
         }
       ]
+    },
+    "vision-intro": {
+      "lead_in": 0.4,
+      "tail_out": 0.8,
+      "beats": [
+        {
+          "id": "pixels",
+          "pad_after": 0.4,
+          "text": "To a computer, an image is never a shape. It is a flat array of brightness numbers between zero and two hundred fifty-five, paired with width and height."
+        },
+        {
+          "id": "bottleneck",
+          "pad_after": 0.4,
+          "text": "Scanning pixels sequentially on the CPU costs one cycle per eight pixels, so two passes overflow twelve cycles. Independent point math belongs across the GPU's four SIMD lanes."
+        },
+        {
+          "id": "neighborhoods",
+          "pad_after": 0.4,
+          "text": "Edge detection needs a three-by-three neighborhood stencil with an edge-replicated halo border. Sobel weights turn sharp jumps into crisp gradient signals."
+        },
+        {
+          "id": "pipeline",
+          "pad_after": 0.3,
+          "text": "Seven gates take you from raw frames to CPU scans, GPU kernels, stencils, blob detection, bounded ten-frame-per-second streams, and a deterministic contact classifier."
+        }
+      ]
+    },
+    "vision-row-major": {
+      "lead_in": 0.3,
+      "tail_out": 0.6,
+      "beats": [
+        {
+          "id": "unroll",
+          "pad_after": 0.35,
+          "text": "Two-dimensional image rows are laid end to end in flat one-dimensional memory."
+        },
+        {
+          "id": "index",
+          "pad_after": 0.3,
+          "text": "Coordinate x equals five, y equals three sits at row three times width eight plus five, which is index twenty-nine."
+        }
+      ]
+    },
+    "vision-scan-vs-gpu": {
+      "lead_in": 0.3,
+      "tail_out": 0.6,
+      "beats": [
+        {
+          "id": "pass1",
+          "pad_after": 0.35,
+          "text": "One eight-by-eight CPU scan consumes eight of your twelve cycles."
+        },
+        {
+          "id": "overflow",
+          "pad_after": 0.35,
+          "text": "A second pass overflows the cycle budget immediately."
+        },
+        {
+          "id": "gpu",
+          "pad_after": 0.3,
+          "text": "On the GPU, a flat two-cycle transfer launches four SIMD lanes together and clears all sixty-four pixels with headroom to spare."
+        }
+      ]
+    },
+    "vision-stencil-sobel": {
+      "lead_in": 0.3,
+      "tail_out": 0.6,
+      "beats": [
+        {
+          "id": "intro",
+          "pad_after": 0.3,
+          "text": "A three-by-three Sobel stencil slides over the frame with an edge-replicated halo border. Flat areas cancel to zero while edges spike brightly."
+        }
+      ]
+    },
+    "vision-blob-flood": {
+      "lead_in": 0.3,
+      "tail_out": 0.6,
+      "beats": [
+        {
+          "id": "intro",
+          "pad_after": 0.3,
+          "text": "Flood-fill grows step by step from neighbor to neighbor, making connected-component labelling sequential CPU work rather than GPU SIMD."
+        }
+      ]
+    },
+    "vision-stream-queue": {
+      "lead_in": 0.3,
+      "tail_out": 0.8,
+      "beats": [
+        {
+          "id": "intro",
+          "pad_after": 0.3,
+          "text": "When bursts fill a bounded four-slot queue, drop-oldest evicts stale frames to keep latency low, while drop-newest discards incoming arrivals."
+        }
+      ]
+    },
+    "vision-feature-plane": {
+      "lead_in": 0.3,
+      "tail_out": 0.8,
+      "beats": [
+        {
+          "id": "intro",
+          "pad_after": 0.3,
+          "text": "Each contact maps to numeric features such as area and aspect ratio. Nearest centroids draw boundaries tested against unseen held-out samples."
+        }
+      ]
     }
   },
   "slides": {
@@ -103,6 +210,13 @@
     "database-state": "Because RAM wipes when a process exits, durable state must cross the Storage Bus into the Database. Each read or write spends one CPU cycle in exchange for survival across restarts.",
     "cpu-saturation-serial": "Sequential dependency chains belong on the four-core CPU. But with twelve cycles per wave, a sixteen-sensor burst saturates the CPU and demands parallel offload.",
     "gpu-bus-parallel": "A GPU sits behind a dedicated PCIe GPU Bus with its own VRAM. Opening that bus and dispatching a pure kernel costs two CPU cycles flat, clearing sixteen readings across four SIMD lanes in four parallel waves.",
-    "scheduler-suitability": "Not everything belongs across the GPU Bus. Keep small jobs, sequential chains, and Database I/O on the CPU, and offload large uniform batches to unlock the continuous RTS loop and expand to scattered peer nodes."
+    "scheduler-suitability": "Not everything belongs across the GPU Bus. Keep small jobs, sequential chains, and Database I/O on the CPU, and offload large uniform batches to unlock the continuous RTS loop and expand to scattered peer nodes.",
+    "vision-optic-intro": "The Optic Array sits behind protocol six on twelve volts. Open the bus, provision the camera, capture frame one hundred one, and compute mean brightness using row-major indexing.",
+    "vision-histogram-intro": "Because cpu.scan costs one cycle per eight pixels, an eight-by-eight frame takes eight of your twelve cycles. Fuse the sixteen-bin histogram and threshold count into a single pass.",
+    "vision-pixel-kernel-intro": "Thresholding is a pure point operation. Replace the CPU scan with a thresholdKernel dispatched over gpu.map for two flat CPU cycles.",
+    "vision-edges-intro": "Edge detection compares every pixel with its eight neighbors. Write a pure Sobel kernel and dispatch it with gpu.stencil so the border halo transfer is handled cleanly.",
+    "vision-blobs-intro": "Connected-component labelling is sequential flood-fill. Keep it on the CPU with four-connected BFS and emit bounding boxes sorted by row and column.",
+    "vision-stream-intro": "Cameras emit frames on a clock. Implement both drop-oldest and drop-newest policies inside a bounded FIFO queue so bursts never exceed capacity.",
+    "vision-classify-intro": "Extract shape features, average each class into a deterministic centroid, and classify thirty unseen contacts with at least ninety percent accuracy."
   }
 }

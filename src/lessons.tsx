@@ -7,6 +7,18 @@ import functionPartsClip from './media/function-parts.mp4' with { type: 'file' }
 import functionPartsPoster from './media/function-parts.png' with { type: 'file' };
 import parallelClip from './media/parallel-lanes.mp4' with { type: 'file' };
 import parallelPoster from './media/parallel-lanes.png' with { type: 'file' };
+import rowMajorClip from './media/vision-row-major.mp4' with { type: 'file' };
+import rowMajorPoster from './media/vision-row-major.png' with { type: 'file' };
+import scanVsGpuClip from './media/vision-scan-vs-gpu.mp4' with { type: 'file' };
+import scanVsGpuPoster from './media/vision-scan-vs-gpu.png' with { type: 'file' };
+import stencilSobelClip from './media/vision-stencil-sobel.mp4' with { type: 'file' };
+import stencilSobelPoster from './media/vision-stencil-sobel.png' with { type: 'file' };
+import blobFloodClip from './media/vision-blob-flood.mp4' with { type: 'file' };
+import blobFloodPoster from './media/vision-blob-flood.png' with { type: 'file' };
+import streamQueueClip from './media/vision-stream-queue.mp4' with { type: 'file' };
+import streamQueuePoster from './media/vision-stream-queue.png' with { type: 'file' };
+import featurePlaneClip from './media/vision-feature-plane.mp4' with { type: 'file' };
+import featurePlanePoster from './media/vision-feature-plane.png' with { type: 'file' };
 
 export type LessonSlide = {
   title: string;
@@ -221,8 +233,133 @@ export const lessons: Record<MissionId, Lesson> = {
       },
       {
         title: 'Live RTS waves & scattered peer nodes ahead',
-        copy: <>Once your <Term id="scheduler">workload scheduler</Term> clears the mixed wave within <code>12 CPU cycles</code> and zero wasted GPU dispatches, Node 0 flips into a <strong>continuous real-time RTS loop</strong>. Zoom out on the map to see the scattered identical peer nodes and <Term id="distributed">distributed systems</Term> (API Gateway, Message Queue, DB Cluster) waiting to be unlocked through networking ahead.</>,
+        copy: <>Once your <Term id="scheduler">workload scheduler</Term> clears the mixed wave within <code>12 CPU cycles</code> and zero wasted GPU dispatches, Node 0 flips into a <strong>continuous real-time RTS loop</strong> and unlocks the <strong>Optic Array (Vision I)</strong> on the east rim. Zoom out on the map to see the scattered identical peer nodes and <Term id="distributed">distributed systems</Term> waiting ahead.</>,
         example: <pre><code>{'case "parallel-batch": {\n  const out = job.values.length >= 4\n    ? gpu.map(job.values, x => x * 2)\n    : job.values.map(v => cpu.compute(() => v * 2));\n  return out.reduce((a, b) => a + b, 0);\n}'}</code></pre>,
+      },
+    ],
+  },
+
+  'vision-optic': {
+    title: 'Frames, Pixels & Row-Major Memory',
+    slides: [
+      {
+        title: 'An image is numbers plus a layout contract',
+        copy: <>To a computer, a grayscale <Term id="frame">frame</Term> is a flat list of <Term id="pixel">pixel</Term> integers (<code>0..255</code>) paired with <code>width</code> and <code>height</code>. Using <Term id="row-major">row-major indexing</Term>, pixel <code>(x, y)</code> sits at <code>y * width + x</code>.</>,
+        animation: {
+          clip: rowMajorClip,
+          poster: rowMajorPoster,
+          description: 'An 8 by 8 grayscale grid unrolls row by row into a 1D array of 64 values, highlighting coordinate (5, 3) at index 29.',
+        },
+        example: <pre><code>{'requestPort({ target: "vision", protocol: 6, voltage: 12 });\nprovision("vision");\nexport const frame = vision.capture(101);\nconst px = frame.pixels[y * frame.width + x];'}</code></pre>,
+      },
+      {
+        title: 'Handshaking the Optic Array port',
+        copy: <>Just like Database and GPU, the Optic Array sits outside RAM across a typed boundary contract (<code>protocol: 6</code>, <code>voltage: 12</code>). Opening it and capturing a frame takes 3 cycles.</>,
+        example: <dl className="lesson-values">
+          <div><dt>Protocol</dt><dd>6 (12V)</dd></div>
+          <div><dt>Grid</dt><dd>8 × 8 u8</dd></div>
+          <div><dt>Index</dt><dd>y * w + x</dd></div>
+        </dl>,
+      },
+    ],
+  },
+
+  'vision-histogram': {
+    title: 'CPU Pixel Scans & Cycle Saturation',
+    slides: [
+      {
+        title: 'Why pixel loops overload the CPU',
+        copy: <>Scanning pixels sequentially on the CPU costs <code>1 cycle per 8 pixels</code>. An <code>8×8</code> <Term id="histogram">histogram</Term> and <Term id="threshold">threshold</Term> fit in one fused pass (<code>8/12</code> cycles)—a second pass hits <strong>16/12 OVERFLOW</strong>.</>,
+        animation: {
+          clip: scanVsGpuClip,
+          poster: scanVsGpuPoster,
+          description: 'Serial CPU scan fills 8 of 12 cycles on pass one and overflows on pass two, while GPU SIMD pays a flat 2-cycle transfer and runs 4 lanes together.',
+        },
+      },
+      {
+        title: 'Fuse histogram + threshold in one pass',
+        copy: <>Instead of walking the image twice, compute both the 16 brightness bins and the bright-pixel count inside a single <code>cpu.scan</code> callback.</>,
+        example: <pre><code>{'cpu.scan(frame, px => {\n  histogram[Math.min(15, Math.floor(px / 16))]! += 1;\n  if (px >= 128) brightCount += 1;\n});'}</code></pre>,
+      },
+    ],
+  },
+
+  'vision-pixel-kernel': {
+    title: 'Point Operations on GPU SIMD Lanes',
+    slides: [
+      {
+        title: 'Every pixel transforms independently',
+        copy: <>A <Term id="threshold">threshold</Term> or gamma curve reads one pixel and writes one pixel—no neighbor dependencies, no side effects. That makes it a textbook <Term id="kernel">GPU kernel</Term> across 4 <Term id="lane">SIMD lanes</Term>.</>,
+        animation: {
+          clip: scanVsGpuClip,
+          poster: scanVsGpuPoster,
+          description: 'Serial CPU scan overflows on two passes while GPU SIMD dispatches 64 pixels in 16 waves for 2 flat CPU cycles.',
+        },
+        example: <pre><code>{'export function thresholdKernel(px: number): number {\n  return px >= 128 ? 255 : 0;\n}\nconst binary = gpu.map(frame.pixels, thresholdKernel);'}</code></pre>,
+      },
+    ],
+  },
+
+  'vision-edges': {
+    title: '3×3 Stencils, Sobel Edges & Halos',
+    slides: [
+      {
+        title: 'Neighborhoods need a stencil, not map',
+        copy: <>Finding edges compares each pixel with its 8 neighbors—a <code>3×3</code> <Term id="convolution">convolution</Term> <Term id="stencil">stencil</Term>. Borders need an edge-replicated <Term id="halo">halo</Term> (<code>+1</code> transfer cycle on the GPU Bus).</>,
+        animation: {
+          clip: stencilSobelClip,
+          poster: stencilSobelPoster,
+          description: 'A 3 by 3 Window3x3 lens slides over a vertical edge frame with a dashed amber halo border, multiplying by Sobel Gx weights to light up the edge gradient.',
+        },
+        example: <pre><code>{'const [nw, n, ne, w, _c, e, sw, s, se] = win;\nconst gx = -nw + ne - 2 * w + 2 * e - sw + se;\nconst gy = -nw - 2 * n - ne + sw + 2 * s + se;\nreturn Math.min(255, Math.round(Math.hypot(gx, gy)));'}</code></pre>,
+      },
+    ],
+  },
+
+  'vision-blobs': {
+    title: 'Connected Components on the CPU',
+    slides: [
+      {
+        title: 'Flood-fill is inherently sequential',
+        copy: <>Grouping touching bright pixels into <Term id="connected-component">connected components</Term> needs BFS/flood-fill where each cell depends on visited neighbors—so GPU SIMD is <strong>unsuitable</strong>. Compute bounding boxes on the CPU.</>,
+        animation: {
+          clip: blobFloodClip,
+          poster: blobFloodPoster,
+          description: 'BFS flood-fill expands step by step inside two noisy shapes and draws mint bounding boxes while marking GPU map as unsuitable for sequential work.',
+        },
+        example: <pre><code>{'// 4-connected BFS on CPU (no gpu.* calls!)\nfor (const [nx, ny] of [[cx+1,cy],[cx-1,cy],[cx,cy+1],[cx,cy-1]]) {\n  if (!visited[idx] && pixels[idx] >= threshold) queue.push([nx, ny]);\n}'}</code></pre>,
+      },
+    ],
+  },
+
+  'vision-stream': {
+    title: 'Frame Streams & Backpressure Queues',
+    slides: [
+      {
+        title: 'Drop-oldest vs drop-newest at 10 fps',
+        copy: <>Live cameras push frames faster than workers finish during bursts. A bounded FIFO queue enforces <Term id="backpressure">backpressure</Term>: <code>drop-oldest</code> stays fresh with lower latency, while <code>drop-newest</code> keeps earlier events.</>,
+        animation: {
+          clip: streamQueueClip,
+          poster: streamQueuePoster,
+          description: 'Two 4-slot FIFO buffers receive a burst of 10 fps frame tokens, contrasting drop-oldest shedding stale frames against drop-newest bouncing new arrivals.',
+        },
+        example: <pre><code>{'if (queue.length < capacity) return { queue: [...queue, item], dropped: null };\nreturn policy === "drop-oldest"\n  ? { queue: [...queue.slice(1), item], dropped: queue[0]! }\n  : { queue: [...queue], dropped: item };'}</code></pre>,
+      },
+    ],
+  },
+
+  'vision-classify': {
+    title: 'Features, Centroids & Held-Out Accuracy',
+    slides: [
+      {
+        title: 'Measure shapes, generalize beyond training',
+        copy: <>Extract numeric <Term id="feature">features</Term> (area, aspect ratio, fill/edge density), average each class into a deterministic <Term id="centroid">centroid</Term>, and test on 30 unseen frames to catch <Term id="overfitting">overfitting</Term> via the <Term id="confusion-matrix">confusion matrix</Term>.</>,
+        animation: {
+          clip: featurePlaneClip,
+          poster: featurePlanePoster,
+          description: 'Debris, drone, and intruder contacts plotted in 2D feature space with centroid markers, decision boundaries, and held-out test dots scoring over 90 percent.',
+        },
+        example: <pre><code>{'// Squared Euclidean distance to each deterministic centroid\nfor (const label of LABELS) {\n  const dist = features.reduce((s, v, i) => s + (v - model.centroids[label][i]!) ** 2, 0);\n}'}</code></pre>,
       },
     ],
   },

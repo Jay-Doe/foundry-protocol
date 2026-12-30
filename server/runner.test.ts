@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { initialFoundry, type FoundryState } from '../src/foundry-core';
-import { missions, starterFiles } from '../src/missions';
+import { isVisionMission, missions, starterFiles } from '../src/missions';
 import { allowedCommand, runLiveWaveTick, runLocally } from './runner';
 
-const solutions: Record<(typeof missions)[number]['id'], string> = {
+const solutions: Partial<Record<(typeof missions)[number]['id'], string>> = {
   'cpu-boot': 'export default (14 * 3) + 6;\n',
   'cpu-cores': [
     'import { wakeCore } from "./system.ts";',
@@ -108,8 +108,8 @@ test('completes all 10 concentric Stage 1 engineering gates and runs live RTS ti
   expect(state.cpuCores).toBe(1);
   expect(state.cyclesLeft).toBe(3);
 
-  for (const mission of missions) {
-    files[mission.file] = solutions[mission.id];
+  for (const mission of missions.filter(m => !isVisionMission(m))) {
+    files[mission.file] = solutions[mission.id]!;
     const result = await runLocally(mission, files, allowedCommand(`bun run ${mission.file}`)!, state);
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toBe('');
@@ -161,14 +161,14 @@ test('enforces concentric gating: 4 cores -> Bus -> RAM -> DB -> GPU Bus -> GPU 
   expect(m2Fake.stdout).toContain('1/4 cores');
 
   // M03 rejects configuring the System Bus before all 4 CPU cores are unlocked.
-  files['src/bus.ts'] = solutions['bus-unlock'];
+  files['src/bus.ts'] = solutions['bus-unlock']!;
   const m3TooEarly = await runLocally(missions[2], files, allowedCommand('bun run src/bus.ts')!, initialFoundry());
   expect(m3TooEarly.matched).toBe(false);
   expect(m3TooEarly.stderr).toContain('Unlock all 4 CPU cores');
 
   // M04 rejects unlocking encircling RAM before the System Bus ring is online!
   const fourCoresOnly: FoundryState = { ...initialFoundry(), cpuCores: 4, cyclesLeft: 12 };
-  files['src/ram.ts'] = solutions['ram-unlock'];
+  files['src/ram.ts'] = solutions['ram-unlock']!;
   const m4NoBus = await runLocally(missions[3], files, allowedCommand('bun run src/ram.ts')!, fourCoresOnly);
   expect(m4NoBus.matched).toBe(false);
   expect(m4NoBus.stdout).toContain('System Bus ring');

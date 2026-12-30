@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import workspace from '../index.html';
-import { validFoundry, type FoundryState } from '../src/foundry-core';
+import { migrateFoundry, type FoundryState } from '../src/foundry-core';
 import { validProject, type MissionId, type ProjectFiles } from '../src/missions';
 import { createRunHandler, createTickHandler } from './api';
 
@@ -11,6 +11,7 @@ if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 65_
 }
 
 const dataDir = process.env.FOUNDRY_DATA_DIR;
+const isDev = process.env.FOUNDRY_DEV === '1';
 
 interface PersistedWorkspace {
   files: ProjectFiles;
@@ -24,10 +25,11 @@ async function readDiskWorkspace(): Promise<PersistedWorkspace | null> {
   try {
     const raw = await readFile(path.join(dataDir, 'project.json'), 'utf8');
     const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
-    if (!parsed || !validProject(parsed.files) || !validFoundry(parsed.foundry) || !Array.isArray(parsed.completed)) {
+    const foundry = migrateFoundry(parsed?.foundry);
+    if (!parsed || !validProject(parsed.files) || !foundry || !Array.isArray(parsed.completed)) {
       return null;
     }
-    return parsed as PersistedWorkspace;
+    return { ...(parsed as PersistedWorkspace), foundry };
   } catch {
     return null;
   }
@@ -67,7 +69,12 @@ const server = Bun.serve({
   routes: {
     '/': workspace,
     '/api/health': {
-      GET: () => Response.json({ ok: true, desktop: process.env.FOUNDRY_DESKTOP === '1', persistedOnDisk: Boolean(dataDir) }),
+      GET: () => Response.json({
+        ok: true,
+        desktop: process.env.FOUNDRY_DESKTOP === '1',
+        persistedOnDisk: Boolean(dataDir),
+        dev: isDev,
+      }),
     },
     '/api/run': { POST: runHandler },
     '/api/tick': { POST: tickHandler },
@@ -85,14 +92,15 @@ const server = Bun.serve({
         if (!dataDir) return Response.json({ ok: true, persistedOnDisk: false });
         try {
           const body = await request.json() as Partial<PersistedWorkspace>;
-          if (!body || !validProject(body.files) || !validFoundry(body.foundry) || !Array.isArray(body.completed)) {
+          const foundry = migrateFoundry(body?.foundry);
+          if (!body || !validProject(body.files) || !foundry || !Array.isArray(body.completed)) {
             return Response.json({ error: 'Invalid workspace snapshot.' }, { status: 400 });
           }
           await writeDiskWorkspace({
             files: body.files,
             completed: body.completed,
             index: Number.isInteger(body.index) ? body.index! : 0,
-            foundry: body.foundry,
+            foundry,
           });
           return Response.json({ ok: true, persistedOnDisk: true });
         } catch {

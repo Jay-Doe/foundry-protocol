@@ -11,16 +11,22 @@ import '@fontsource/ibm-plex-mono/latin-500.css';
 import { Documentation } from './documentation';
 import { Editor, type EditorHandle } from './editor';
 import { Factory } from './factory';
-import { initialFoundry, validFoundry, type RunTelemetry } from './foundry-core';
+import { devVisionFoundry, initialFoundry, type RunTelemetry } from './foundry-core';
 import { LessonDeck } from './lesson-deck';
 import { lessons } from './lessons';
 import { Onboarding, shouldShowTour } from './onboarding';
+import { loadProjectFromStorage, normalizeProject, STORAGE_KEY, type ProjectState } from './project-state';
+import { VisionBriefing } from './vision-briefing';
+import { VisionPanel } from './vision-panel';
+import { captureScene, renderAsciiFrame, VISIBLE_SEEDS } from './vision-scenes';
 import { StartMenu, type StartMenuStage } from './start-menu';
 import { shouldShowStartMenu } from './start-menu-data';
 import { Terminal, type Entry } from './terminal';
 import {
   isProjectPath,
+  isVisionMission,
   missions,
+  missionStageGate,
   starterFiles,
   SYSTEM_API_PATH,
   validProject,
@@ -32,46 +38,20 @@ import {
 import { getTerm } from './vocabulary';
 import './styles.css';
 
-const storageKey = 'foundry_protocol.project.v4';
 const number = (index: number) => String(index + 1).padStart(2, '0');
 const say = (text: string, tone: Entry['tone'] = 'normal'): Entry[] => [{ text, tone }];
-
-interface ProjectState {
-  files: ProjectFiles;
-  completed: MissionId[];
-  index: number;
-  foundry: ReturnType<typeof initialFoundry>;
-}
-
-function normalizeProject(raw: Partial<ProjectState> | null | undefined): ProjectState {
-  const defaults: ProjectState = {
-    files: starterFiles(),
-    completed: [],
-    index: 0,
-    foundry: initialFoundry(),
-  };
-  if (!raw || !validProject(raw.files) || !Array.isArray(raw.completed) || !validFoundry(raw.foundry)) {
-    return defaults;
-  }
-  const files = { ...defaults.files, ...raw.files };
-  if (!validProject(files)) return defaults;
-  const firstIncomplete = missions.findIndex(item => !raw.completed!.includes(item.id));
-  const completed = missions.slice(0, firstIncomplete < 0 ? missions.length : firstIncomplete).map(item => item.id);
-  const lastUnlocked = Math.min(completed.length, missions.length - 1);
-  const savedIndex = Number.isInteger(raw.index) ? raw.index! : lastUnlocked;
-  return { files, completed, index: Math.max(0, Math.min(savedIndex, lastUnlocked)), foundry: raw.foundry };
-}
+const VISION_START_INDEX = missions.findIndex(m => m.id === 'vision-optic');
 
 function loadProject(): ProjectState {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Partial<ProjectState> | null;
-    return normalizeProject(saved);
+    return loadProjectFromStorage(localStorage, Boolean(window.foundryDesktop?.isDev));
   } catch {
-    return normalizeProject(null);
+    return normalizeProject(null, Boolean(window.foundryDesktop?.isDev));
   }
 }
 
 function App() {
+  const [devMode, setDevMode] = useState(() => Boolean(window.foundryDesktop?.isDev));
   const [project, setProject] = useState<ProjectState>(loadProject);
   const [diskHydrated, setDiskHydrated] = useState(() => !window.foundryDesktop?.isDesktop);
   const [menuStage, setMenuStage] = useState<StartMenuStage | undefined>(() =>
@@ -82,6 +62,8 @@ function App() {
   );
   const [tourOpen, setTourOpen] = useState(shouldShowTour);
   const [lessonId, setLessonId] = useState<MissionId>();
+  const [visionBriefingOpen, setVisionBriefingOpen] = useState(false);
+  const [visionPanelOpen, setVisionPanelOpen] = useState(false);
   const [docsQuery, setDocsQuery] = useState<string>();
   const [openFile, setOpenFile] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -108,15 +90,22 @@ function App() {
   const code = project.files[file] ?? '';
   const edited = project.files[mission.file] !== mission.starter;
 
-  // Hydrate workspace from local disk when running inside the Electron desktop app.
+  // Confirm authoritative dev flag from server /api/health and hydrate workspace from disk.
   useEffect(() => {
     let active = true;
+    void fetch('/api/health')
+      .then(res => (res.ok ? res.json() : null))
+      .then((health: { dev?: boolean } | null) => {
+        if (!active || !health?.dev) return;
+        setDevMode(true);
+      })
+      .catch(() => {});
     fetch('/api/project')
       .then(res => (res.ok ? res.json() : null))
       .then((data: { project?: Partial<ProjectState> | null; persistedOnDisk?: boolean } | null) => {
         if (!active) return;
         if (data?.persistedOnDisk && data.project) {
-          const restored = normalizeProject(data.project);
+          const restored = normalizeProject(data.project, Boolean(window.foundryDesktop?.isDev));
           setProject(restored);
           if (restored.completed.length > 0) {
             setMenuStage(undefined);
@@ -133,7 +122,7 @@ function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(project));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
       setSaveUnavailable(false);
     } catch { setSaveUnavailable(true); }
     if (!diskHydrated) return;
@@ -175,7 +164,7 @@ function App() {
 
   // Continuous real-time RTS tick loop unlocks after Mission 10!
   useEffect(() => {
-    if (!project.foundry.realtime || rtsPaused || paused || menuStage || tourOpen || lessonId || docsQuery !== undefined) {
+    if (!project.foundry.realtime || rtsPaused || paused || menuStage || tourOpen || lessonId || visionBriefingOpen || docsQuery !== undefined) {
       return;
     }
     const intervalMs = rtsSpeed === 2 ? 1800 : 3600;
@@ -183,10 +172,10 @@ function App() {
       void executeLiveTick();
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [project.foundry.realtime, rtsPaused, paused, rtsSpeed, menuStage, tourOpen, lessonId, docsQuery, executeLiveTick]);
+  }, [project.foundry.realtime, rtsPaused, paused, rtsSpeed, menuStage, tourOpen, lessonId, visionBriefingOpen, docsQuery, executeLiveTick]);
 
   useEffect(() => {
-    if (menuStage || tourOpen || lessonId || docsQuery !== undefined) return;
+    if (menuStage || tourOpen || lessonId || visionBriefingOpen || docsQuery !== undefined) return;
     function switchPane(event: KeyboardEvent) {
       if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
       const key = event.key.toLowerCase();
@@ -207,7 +196,43 @@ function App() {
     }
     window.addEventListener('keydown', switchPane, true);
     return () => window.removeEventListener('keydown', switchPane, true);
-  }, [mission.file, openFile, menuStage, tourOpen, lessonId, docsQuery]);
+  }, [mission.file, openFile, menuStage, tourOpen, lessonId, visionBriefingOpen, docsQuery]);
+
+  function jumpToVision(step: number) {
+    const idx = VISION_START_INDEX + Math.max(0, Math.min(6, step - 1));
+    const target = missions[idx]!;
+    setOpenFile(undefined);
+    setHasEnteredCampaign(true);
+    setMenuStage(undefined);
+    setProject(previous => ({
+      ...previous,
+      index: idx,
+      foundry: devVisionFoundry(step >= 2),
+    }));
+    setVisionPanelOpen(true);
+    return target;
+  }
+
+  function resetWorkspace() {
+    setOpenFile(undefined);
+    setTelemetry(undefined);
+    setAttempted([]);
+    setVisionPanelOpen(false);
+    setProject({
+      files: starterFiles(),
+      completed: [],
+      index: 0,
+      foundry: initialFoundry(),
+    });
+  }
+
+  function isMissionUnlocked(index: number) {
+    if (devMode) return true;
+    const item = missions[index]!;
+    const gate = missionStageGate(item);
+    if (gate === 'stage4' || gate === 'stage6') return false;
+    return index <= project.completed.length;
+  }
 
   function saveFile(path: string, source: string) {
     const files: ProjectFiles = { ...project.files, [path]: source };
@@ -261,6 +286,49 @@ function App() {
       setDocsQuery(parts.slice(1).join(' '));
       return [];
     }
+    if (parts[0] === 'vision') {
+      if (parts[1] === 'intro') {
+        setVisionBriefingOpen(true);
+        return say('Opened Optic Array Manim briefing.', 'system');
+      }
+      if (parts[1] === 'panel') {
+        setVisionPanelOpen(prev => !prev);
+        return say('Toggled Optic Array Vision inspector panel.', 'system');
+      }
+      if (parts[1] === 'frame') {
+        const seed = parts[2] ? Number(parts[2]) : VISIBLE_SEEDS.optic;
+        if (!Number.isInteger(seed) || seed < 0) return say('Usage: vision frame [seed]', 'error');
+        const frame = captureScene(seed);
+        return say(`Frame seed=${seed} (${frame.width}×${frame.height} u8):\n${renderAsciiFrame(frame)}`);
+      }
+      if (parts[1] === 'status' || parts.length === 1) {
+        return say(
+          `Optic Array · Bus: ${project.foundry.visionBus ? 'ONLINE' : 'OFFLINE'} · Camera: ${project.foundry.vision ? 'ONLINE' : 'OFFLINE'} · Frames processed: ${project.foundry.framesProcessed}`,
+          project.foundry.vision ? 'success' : 'system',
+        );
+      }
+      return say('Usage: vision status | frame [seed] | panel | intro', 'error');
+    }
+    if (parts[0] === 'dev') {
+      if (!devMode) return say('Dev commands are only available in dev mode (FOUNDRY_DEV=1).', 'error');
+      if (parts[1] === 'intro') {
+        setVisionBriefingOpen(true);
+        return say('[DEV] Opened Vision Manim briefing.', 'system');
+      }
+      if (parts[1] === 'state' && parts[2] === 'reset') {
+        resetWorkspace();
+        return say('[DEV] Workspace reset to Mission 01 boot state.', 'system');
+      }
+      if (parts[1] === 'vision') {
+        const arg = (parts[2] ?? 'v1').toLowerCase();
+        const m = arg.match(/^v([1-7])$/);
+        if (!m) return say('Usage: dev vision v1..v7 | dev intro | dev state reset', 'error');
+        const step = Number(m[1]);
+        const target = jumpToVision(step);
+        return say(`[DEV] Jumped to V${step} · ${target.name} (optic=${step >= 2 ? 'online' : 'handshake ready'})`, 'success');
+      }
+      return say('Usage: dev vision v1..v7 | dev intro | dev state reset', 'error');
+    }
     if (parts[0] === 'rts') {
       if (!project.foundry.realtime) {
         return say('Continuous real-time RTS loop unlocks after Mission 10 (Route mixed workloads).', 'system');
@@ -293,20 +361,43 @@ function App() {
       'lesson                   open the current mission lesson', 'hint                     show mission guidance',
       'docs [term]              look up systems & TypeScript vocabulary',
       'menu | why-ts            open the start menu or Why TypeScript briefing',
+      'vision status|frame|panel|intro  inspect the Optic Array vision module',
       'missions                 list missions', 'mission next | <n>       switch missions',
+      ...(devMode ? ['dev vision v1..v7|intro|state reset  jump & test directly (dev mode)'] : []),
       'rts status|pause|resume  control the live RTS wave loop (Stage 1 capstone+)',
       'factory pause | resume   control 3D animations', 'clear                    clear terminal output',
     ].join('\n'));
     if (command === 'missions') return say(missions.map((item, index) => {
-      const status = project.completed.includes(item.id) ? 'complete' : index <= project.completed.length ? 'available' : 'locked';
+      const gate = missionStageGate(item);
+      const status = project.completed.includes(item.id)
+        ? 'complete'
+        : isMissionUnlocked(index)
+          ? 'available'
+          : gate === 'stage4'
+            ? 'stage 4'
+            : gate === 'stage6'
+              ? 'stage 6'
+              : 'locked';
       return `${number(index)}  ${item.name} [${status}]`;
     }).join('\n'));
     if (parts[0] === 'mission') {
-      const target = parts[1] === 'next' ? project.index + 1 : Number(parts[1]) - 1;
-      if (parts.length !== 2 || !Number.isInteger(target) || !missions[target]) return say('Choose an existing mission with mission <number>.', 'error');
-      if (target > project.completed.length) return say('Complete earlier engineering gates to unlock this mission.', 'error');
+      let target: number;
+      if (parts[1] === 'next') target = project.index + 1;
+      else if (parts[1] && /^v[1-7]$/i.test(parts[1])) target = VISION_START_INDEX + Number(parts[1].slice(1)) - 1;
+      else target = Number(parts[1]) - 1;
+      const targetMission = missions[target];
+      if (parts.length !== 2 || !Number.isInteger(target) || !targetMission) return say('Choose an existing mission with mission <number> or mission v1..v7.', 'error');
+      if (!isMissionUnlocked(target)) {
+        const gate = missionStageGate(targetMission);
+        return say(
+          gate === 'stage4' || gate === 'stage6'
+            ? `Unlocks in ${gate === 'stage4' ? 'Stage 4 (Message Queue)' : 'Stage 6'} (or run in dev mode via FOUNDRY_DEV=1).`
+            : 'Complete earlier engineering gates to unlock this mission.',
+          'error',
+        );
+      }
       setProject(previous => ({ ...previous, index: target }));
-      return say(`Mission ${number(target)} · ${missions[target].name}`, 'system');
+      return say(`Mission ${number(target)} · ${targetMission.name}`, 'system');
     }
     if (command === 'factory pause' || command === 'factory resume') {
       const pause = command === 'factory pause';
@@ -327,7 +418,10 @@ function App() {
       if (result.stderr) entries.push({ tone: 'error', text: result.stderr.trimEnd() });
       if (result.stopped) entries.push({ tone: 'error', text: result.stopped === 'time' ? 'Stopped at the time limit.' : 'Stopped at the output limit.' });
       else if (result.exitCode !== 0) entries.push({ tone: 'error', text: `Process exited with code ${result.exitCode}.` });
-      if (result.telemetry) setTelemetry(result.telemetry);
+      if (result.telemetry) {
+        setTelemetry(result.telemetry);
+        if (result.telemetry.vision) setVisionPanelOpen(true);
+      }
       if (result.matched !== undefined) setAttempted(previous => previous.includes(mission.id) ? previous : [...previous, mission.id]);
       if (result.foundry || result.matched) {
         setProject(previous => ({
@@ -338,10 +432,14 @@ function App() {
         }));
       }
       if (result.matched) {
-        entries.push({
-          tone: 'success',
-          text: `${mission.success}${project.index + 1 < missions.length ? ' Type mission next to continue.' : ' Stage 1 complete — live RTS waves are now running on Node 0.'}`,
-        });
+        const isCapstone = mission.id === 'scheduler';
+        if (isCapstone) setVisionBriefingOpen(true);
+        const suffix = isCapstone
+          ? ' Stage 1 complete — live RTS waves are running and Optic Array (Vision I) is now unlocked! Type mission next.'
+          : project.index + 1 < missions.length
+            ? ' Type mission next to continue.'
+            : ' All engineering gates complete!';
+        entries.push({ tone: 'success', text: `${mission.success}${suffix}` });
       } else if (result.matched === false && result.exitCode === 0) {
         entries.push({ tone: 'system', text: 'Program ran, but the engineering gate has not passed yet. Check the telemetry above.' });
       }
@@ -371,7 +469,10 @@ function App() {
               <button type="button" className="wordmark wordmark-button" aria-label="Open start menu" onClick={() => setMenuStage('languages')}>
                 <span className="logo-mark"><CircuitryIcon size={23} weight="duotone" /></span><span>foundry<span>_</span>protocol</span>
               </button>
-              <div className="campaign"><span>TYPESCRIPT · STAGE 1</span><strong>Boot Node 0</strong></div>
+              <div className="campaign">
+                <span>{isVisionMission(mission) ? 'TYPESCRIPT · OPTIC ARRAY' : 'TYPESCRIPT · STAGE 1'}</span>
+                <strong>{isVisionMission(mission) ? 'Computer Vision' : 'Boot Node 0'}</strong>
+              </div>
               <div className="top-progress" aria-label={`${project.completed.length} of ${missions.length} engineering gates passed`}>
                 <span>GATES</span>
                 <div className="progress-bars" aria-hidden="true">{missions.map((item, index) => <i key={item.id} className={index < project.completed.length ? 'filled' : ''} />)}</div>
@@ -392,6 +493,24 @@ function App() {
                 </button>
               </div>
             </div>
+            {devMode && (
+              <div className="dev-strip" role="region" aria-label="Developer Vision testing controls">
+                <span className="dev-badge">DEV</span>
+                {[1, 2, 3, 4, 5, 6, 7].map(step => (
+                  <button
+                    key={step}
+                    type="button"
+                    className={mission.id === missions[VISION_START_INDEX + step - 1]?.id ? 'is-active' : ''}
+                    onClick={() => jumpToVision(step)}
+                  >
+                    V{step}
+                  </button>
+                ))}
+                <button type="button" onClick={() => setVisionBriefingOpen(true)}>Briefing</button>
+                <button type="button" onClick={() => setVisionPanelOpen(p => !p)}>Panel</button>
+                <button type="button" onClick={resetWorkspace}>Reset</button>
+              </div>
+            )}
           </header>
           <main className="shell">
             <Factory
@@ -399,6 +518,8 @@ function App() {
               focusDevice={mission.device}
               paused={paused}
               telemetry={telemetry}
+              visionActive={visionPanelOpen}
+              onOpenVisionPanel={() => setVisionPanelOpen(prev => !prev)}
               rts={{
                 paused: rtsPaused,
                 speed: rtsSpeed,
@@ -437,12 +558,34 @@ function App() {
               <details className="mission-list quest-details">
                 <summary>Mission log <CaretDownIcon size={12} /></summary>
                 <ol>
-                  {missions.map((item, index) => (
-                    <li key={item.id} aria-current={index === project.index ? 'step' : undefined}>
-                      <span>{number(index)}</span><strong>{item.name}</strong>
-                      {project.completed.includes(item.id) ? <CheckIcon size={14} aria-label="Complete" /> : index > project.completed.length ? <LockSimpleIcon size={14} aria-label="Locked" /> : <span className="available-dot" aria-label="Available" />}
-                    </li>
-                  ))}
+                  {missions.map((item, index) => {
+                    const unlocked = isMissionUnlocked(index);
+                    const label = isVisionMission(item) ? `V${index - VISION_START_INDEX + 1}` : number(index);
+                    return (
+                      <li key={item.id} aria-current={index === project.index ? 'step' : undefined}>
+                        <span>{label}</span>
+                        {devMode ? (
+                          <button
+                            type="button"
+                            className="mission-jump-btn"
+                            onClick={() => {
+                              if (isVisionMission(item)) jumpToVision(index - VISION_START_INDEX + 1);
+                              else setProject(prev => ({ ...prev, index }));
+                            }}
+                          >
+                            {item.name}
+                          </button>
+                        ) : (
+                          <strong>{item.name}</strong>
+                        )}
+                        {project.completed.includes(item.id)
+                          ? <CheckIcon size={14} aria-label="Complete" />
+                          : !unlocked
+                            ? <LockSimpleIcon size={14} aria-label="Locked" />
+                            : <span className="available-dot" aria-label="Available" />}
+                      </li>
+                    );
+                  })}
                 </ol>
               </details>
             </aside>
@@ -470,6 +613,24 @@ function App() {
           }} />}
           {lessonId && <LessonDeck key={lessonId} lesson={lessons[lessonId]} onClose={() => setLessonId(undefined)}
             onLookup={id => setDocsQuery(getTerm(id).title)} />}
+          {visionBriefingOpen && (
+            <VisionBriefing
+              onClose={() => setVisionBriefingOpen(false)}
+              onStartVision={() => {
+                setVisionBriefingOpen(false);
+                if (devMode) jumpToVision(1);
+                else if (project.foundry.realtime) setProject(prev => ({ ...prev, index: VISION_START_INDEX }));
+              }}
+            />
+          )}
+          {visionPanelOpen && (
+            <VisionPanel
+              trace={telemetry?.vision}
+              previewAllowed={devMode || project.foundry.vision}
+              onClose={() => setVisionPanelOpen(false)}
+              onWatchLesson={() => setLessonId(isVisionMission(mission) ? mission.id : 'vision-optic')}
+            />
+          )}
         </>
       )}
       {docsQuery !== undefined && <Documentation initialQuery={docsQuery} onClose={() => setDocsQuery(undefined)} />}

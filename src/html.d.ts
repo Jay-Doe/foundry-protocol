@@ -23,6 +23,7 @@ declare module '*.png' {
 interface Window {
   foundryDesktop?: {
     isDesktop: boolean;
+    isDev: boolean;
     platform: string;
   };
 }

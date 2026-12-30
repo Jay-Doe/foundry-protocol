@@ -92,6 +92,7 @@ function startLocalServer(dataDir) {
         ...process.env,
         PORT: port,
         FOUNDRY_DESKTOP: '1',
+        FOUNDRY_DEV: isDev ? '1' : '0',
         FOUNDRY_DATA_DIR: dataDir,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -174,6 +175,7 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      additionalArguments: [`--foundry-dev=${isDev ? '1' : '0'}`],
     },
   });
   mainWindow = win;

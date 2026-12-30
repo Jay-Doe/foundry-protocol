@@ -23,6 +23,7 @@ export const factorySites = {
   database: site(1, -4, 1.2),
   gpuBus: site(0, 3, 0.55),
   gpu: site(-1, 4, 1.1),
+  camera: site(4, 0, 0.9),
 
   // Scattered peer compute nodes (same concentric CPU + Bus + RAM + DB/GPU layout, unlocked via Networking & Distributed Systems).
   node1: site(-12, -3, 1.0),
@@ -36,7 +37,7 @@ export const factorySites = {
 };
 export type FactorySite = keyof typeof factorySites;
 
-export const localSites = ['cpu', 'bus', 'ram', 'database', 'gpuBus', 'gpu'] as const;
+export const localSites = ['cpu', 'bus', 'ram', 'database', 'gpuBus', 'gpu', 'camera'] as const;
 export const peerNodeSites = ['node1', 'node2', 'node3'] as const;
 export const distributedSites = ['gateway', 'queue', 'dbCluster'] as const;
 export const remoteSites = [...peerNodeSites, ...distributedSites] as const;
@@ -62,8 +63,8 @@ export const routes = [
 export function tileKind(column: number, row: number) {
   // Node 0 core concentric deck (7x7 around the 4-core CPU, Bus Ring, and 4 RAM banks).
   if (Math.max(Math.abs(column), Math.abs(row)) <= 3) return 'core';
-  // Node 0 peripheral bays (Database & GPU).
-  for (const id of ['database', 'gpu'] as const) {
+  // Node 0 peripheral bays (Database, GPU & Optic Array).
+  for (const id of ['database', 'gpu', 'camera'] as const) {
     const point = factorySites[id];
     if (Math.max(Math.abs(column - point.column), Math.abs(row - point.row)) <= 1) return 'core';
   }
