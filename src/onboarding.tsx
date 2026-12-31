@@ -2,26 +2,16 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CompassIcon } from '@phosphor-icons/react';
 import { placeTour } from './tour-layout';
 
-const storageKey = 'foundry_protocol.tour.v3';
-
-export function shouldShowTour() {
-  try { return localStorage.getItem(storageKey) !== 'seen'; }
-  catch { return true; }
-}
-
-function rememberTour() {
-  try { localStorage.setItem(storageKey, 'seen'); }
-  catch { /* The tour can still be dismissed in this tab. */ }
-}
-
 export function Onboarding({ file, onClose }: {
   file: string;
   onClose: (finished: boolean) => void;
 }) {
   const steps = [
-    { title: 'Welcome to Node 0', copy: <>You start at the center of Node 0 with only <strong>1 of 4 CPU cores</strong> online (3 cycles). Unlock all 4 cores, energize the encircling <strong>System Bus</strong> and <strong>RAM ring</strong>, then wire your Database, GPU Bus & GPU, and expand across scattered network nodes.</> },
-    { target: 'brief', title: 'Read the engineering gate', copy: <>Each mission defines a real hardware or contract gate—not string printing. Open <strong>Mission steps</strong> for commands, <strong>Open lesson</strong> for slides, or <strong>Docs</strong> for systems vocabulary.</> },
-    { target: 'factory', title: 'Explore the concentric node & sector map', copy: <>Watch Node 0 light up from center outward: 4 CPU cores → System Bus ring → encircling RAM → Storage Bus & Database → GPU Bus & GPU. Zoom out anytime to inspect scattered identical peer nodes and shared distributed systems ahead.</> },
+    { title: 'Welcome to Node 0', copy: <>You have an empty board and one CPU die with a single core awake. Unlock blueprints with real TypeScript, place them on the grid, and keep up with the jobs that arrive.</> },
+    { target: 'resources', title: 'Hardware is your economy', copy: <>There is no money. Every core, GB of <strong>RAM</strong>, <strong>GPU</strong> and PCIe lane is either free or busy. Building something keeps cores busy too.</> },
+    { target: 'factory', title: 'Build from the keyboard', copy: <>Click the map, then press <kbd>B</kbd> for the build menu and a second key to choose: <kbd>B</kbd> bus, <kbd>R</kbd> RAM, <kbd>D</kbd> storage, <kbd>G</kbd> GPU, <kbd>C</kbd> CPU. Every device must touch the System Bus, and longer runs cost time.</> },
+    { target: 'console', title: 'Run jobs, then automate them', copy: <>Press <kbd>1</kbd>–<kbd>8</kbd> to start a waiting job on a core, or hold <kbd>Shift</kbd> for a GPU. Press <kbd>A</kbd> to let <code>src/commander.ts</code> do it for you, then make that script smarter.</> },
+    { target: 'brief', title: 'Pass gates to unlock blueprints', copy: <>Each mission checks real code. Passing it unlocks more cores or a new structure. Press <kbd>I</kbd> on the map, or this button, for your mission, its lesson and this tutorial.</> },
     { target: 'editor', title: 'Edit in native Vim', copy: <>Open a file with <code>vim {file}</code> or <kbd>Shift+E</kbd>. Press <kbd>i</kbd> to insert, <kbd>Esc</kbd> or <kbd>Ctrl+[</kbd> for Normal mode, <kbd>Ctrl+r</kbd> to redo, and <code>:wq</code> to save and exit.</> },
     { target: 'terminal', title: 'Run locally with Bun', copy: <>From Vim Normal mode, press <kbd>Shift+T</kbd> to focus the terminal. Run <code>bun run {file}</code> to execute and verify live hardware telemetry on your own machine.</> },
   ];
@@ -79,7 +69,6 @@ export function Onboarding({ file, onClose }: {
   }, [step.target]);
 
   function dismiss(finished: boolean) {
-    rememberTour();
     modal.current?.close();
     onClose(finished);
   }

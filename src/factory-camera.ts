@@ -1,5 +1,5 @@
 import { OrthographicCamera, Vector3 } from 'three';
-import { factorySites, pitch, zone, type FactorySite } from './factory-map';
+import { mapPoint, mapTile, pitch, rise, zone } from './factory-map';
 
 function floorPosition(across: number, height: number, depth: number) {
   return new Vector3(.8 * across + .6 * depth, height, -.6 * across + .8 * depth);
@@ -13,11 +13,10 @@ export function fitScale(width: number, height: number) {
 }
 
 export function startView(width: number, height: number): MapView {
-  // Frame Node 0's concentric rings + Database + GPU Bus + GPU cleanly while keeping scattered peer nodes outside.
-  const clearance = Math.max(0, Math.min(1, (Math.max(2.15 * height, 695) - width) / 150));
-  const inset = Math.min(68, height * .22) * clearance;
-  const scale = Math.min(width / 17.2, (height - inset) / 10.6);
-  return centerView({ x: 0, y: 0, width, height, scale }, 0, .05 + inset * .35 / scale);
+  // Centre the starting die with room to build on every side.
+  const scale = Math.max(fitScale(width, height), Math.min(width / 21, height / 13));
+  const { x, y } = mapPoint(-.5, -.5);
+  return centerView({ x: 0, y: 0, width, height, scale }, x, y);
 }
 
 export function centerView(view: MapView, x: number, y: number): MapView {
@@ -50,8 +49,16 @@ export function frameFactory(camera: OrthographicCamera, view: MapView) {
   camera.updateMatrixWorld();
 }
 
-export function projectFactorySite(camera: OrthographicCamera, site: FactorySite) {
-  const { x, y, markerDepth } = factorySites[site];
-  const projected = floorPosition(x, .15, y / pitch + markerDepth).project(camera);
-  return { x: 50 + projected.x * 50, y: 50 - projected.y * 50 };
+/** Position of a grid point in CSS pixels from the top left of the viewport. */
+export function projectTile(view: MapView, column: number, row: number, height = 0) {
+  const { x, y } = mapPoint(column, row);
+  return {
+    x: view.width / 2 + (x - view.x) * view.scale,
+    y: view.height / 2 + (y - view.y - height * rise) * view.scale,
+  };
+}
+
+/** Fractional grid position under a point in the viewport. */
+export function pickTile(view: MapView, x: number, y: number) {
+  return mapTile(view.x + (x - view.width / 2) / view.scale, view.y + (y - view.height / 2) / view.scale);
 }

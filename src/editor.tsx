@@ -160,7 +160,7 @@ export function Editor({ file, source, active, onSave, onClose, ref }: {
     <section className={`editor-panel${active ? ' editing' : ''}`} aria-label="Project editor" aria-keyshortcuts="Shift+E" data-tour="editor">
       <header className="pane-head">
         <span className="file-tab"><FileIcon size={16} /> {file}{dirty && <span aria-label="Unsaved changes"> *</span>}</span>
-        <span className="editor-kind">{active ? 'VIM' : 'SAVED FILE'}</span>
+        <span className="editor-kind">{active ? 'VIM' : 'SAVED FILE'} · Shift+E</span>
       </header>
       <div className="editor-content" ref={mount} />
       <footer className="pane-foot">

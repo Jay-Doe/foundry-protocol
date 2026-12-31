@@ -1,15 +1,21 @@
 # foundry_protocol
 
-A local desktop-first, terminal-driven, isometric systems-engineering RTS for learning programming from a single CPU core outward to distributed networks.
+A StarCraft-inspired RTS about building a computer, controlled from the keyboard and from your own TypeScript.
 
-You start at the center of **Node 0** with **only Core 0 (1 of 4 CPU cores, 3 cycles)** online. Passing 10 real TypeScript engineering gates unlocks the node concentrically from the silicon outward:
+You start on an empty board with **one CPU die and one awake core**. Passing real engineering gates unlocks blueprints for the System Bus, RAM, Storage, GPUs, more CPU dies and an Optic Array. You place them on a grid and keep up with the jobs that arrive. Cores, RAM, GPUs and PCIe lanes are the economy: each is either free or busy.
 
-1. **Core 0 ALU** (`src/cpu.ts`) $\to$ **All 4 Center CPU Cores** (`src/cores.ts`, expanding `3 → 12` cycles)
-2. **Encircling System Bus Ring** (`src/bus.ts` — Address/Data/Control channels & TypeScript wire contracts)
-3. **Encircling RAM Ring** (`src/ram.ts` — volatile typed variables) $\to$ **Functions & Call Stack** (`src/functions.ts`)
-4. **External API Boundaries & Contracts** (`src/boundary.ts`) $\to$ **Persistent Database** (`src/database.ts`, two-process proof)
-5. **Sequential CPU Workloads** (`src/cpu-worker.ts`) $\to$ **GPU PCIe Bus & 4-Lane SIMD GPU** (`src/gpu-kernel.ts`)
-6. **Workload Suitability Scheduler** (`src/scheduler.ts`) $\to$ flips Node 0 into a **continuous real-time RTS tick loop** and lights up outbound trunks toward scattered identical-layout peer compute nodes (`Node 1`, `Node 2`, `Node 3`) and shared distributed systems (`API Gateway`, `Message Queue`, `DB Cluster`).
+See [docs/rts.md](docs/rts.md) for the rules and costs.
+
+| Key | Action |
+| --- | --- |
+| `B`, then `B` `R` `D` `G` `C` `O` | Build bus, RAM, storage, GPU, CPU die or Optic Array |
+| `1`–`8` | Start a waiting job on a core (hold `Shift` for a GPU) |
+| `A` | Deploy or recall `src/commander.ts` |
+| `X` | Demolish or cancel the selected structure |
+| `I` | Show or hide the mission, lesson and tutorial (also the button at the top right) |
+| `P` / `Esc` | Pause / back |
+
+Keys go to the map unless you are typing. Press `Esc` in the terminal to return to them.
 
 ## Run as a Desktop App (Recommended — Native Vim)
 
@@ -35,11 +41,14 @@ bun start
 ## Gameplay & Workflow
 
 1. Select **TypeScript** in the Start Menu and watch the narrated **"Why TypeScript?"** Manim briefing, then enter **Node 0**.
-2. Open the first file with `vim src/cpu.ts` (or press **Shift+E**). Press `i` to insert, `Esc` or `Ctrl+[` for Normal mode, `Ctrl+r` to redo, and `:wq` (or `:x`) to save and return to the terminal.
+2. Press `I` on the map for your mission, its lesson and the interface tutorial. Then open the first file with `vim src/cpu.ts` (or press **Shift+E**). Press `i` to insert, `Esc` or `Ctrl+[` for Normal mode, `Ctrl+r` to redo, and `:wq` (or `:x`) to save and return to the terminal.
 3. Press **Shift+T** from Vim Normal mode to focus the terminal while keeping your draft open.
 4. Run `bun run src/cpu.ts` to execute your code on the local Bun runtime and inspect live hardware telemetry.
 5. Use `lesson`, `hint`, `docs [term]`, `missions`, and `mission next` from the terminal at any time.
-6. After Mission 10 (`src/scheduler.ts`), Node 0 activates the **continuous real-time RTS loop**—use the HUD buttons or `rts status`, `rts pause`, `rts resume`, `rts step` to control incoming waves, and zoom out (`−` or the overview button) to inspect the scattered peer nodes and distributed systems across the sector.
+6. Click the map and press `B` to build what you have unlocked.
+7. Edit `src/commander.ts` and type `deploy` to let it run jobs and build for you. `recall` stops it, and `rts status` shows your resources.
+
+In dev mode, `dev unlock` unlocks every blueprint.
 
 ## Verify
 

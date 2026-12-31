@@ -4,8 +4,8 @@ import { ArrowBendDownLeftIcon, TerminalWindowIcon } from '@phosphor-icons/react
 export type Entry = { tone: 'system' | 'command' | 'normal' | 'error' | 'success'; text: string };
 
 const initialEntries: Entry[] = [
-  { tone: 'system', text: 'Node 0 · CPU Core 0 online · local Bun runtime' },
-  { tone: 'normal', text: 'Type ls src to inspect files, vim src/cpu.ts to begin, or help for commands.' },
+  { tone: 'system', text: 'Node 0 · one CPU die, Core 0 awake · local Bun runtime' },
+  { tone: 'normal', text: 'Press I on the map (Esc leaves the terminal) for your mission and the tutorial. vim src/cpu.ts starts the first gate. deploy runs src/commander.ts as autopilot. help lists the rest.' },
 ];
 
 export function Terminal({ inputRef, busy, onCommand }: {
@@ -51,7 +51,7 @@ export function Terminal({ inputRef, busy, onCommand }: {
     <section className="terminal-panel" aria-label="Bun terminal" data-tour="terminal">
       <header className="pane-head">
         <span className="terminal-title"><TerminalWindowIcon size={16} /> Terminal</span>
-        <span className="terminal-profile"><i /> Bun shell</span>
+        <span className="terminal-profile"><i /> Bun shell · Shift+T</span>
       </header>
       <div className="terminal-log" ref={log} role="log" aria-label="Terminal output">
         {entries.map((entry, index) => <div key={index} className={`log-${entry.tone}`}>{entry.text}</div>)}
@@ -62,6 +62,12 @@ export function Terminal({ inputRef, busy, onCommand }: {
         <input ref={inputRef} aria-label="Terminal command" aria-keyshortcuts="Shift+T" autoComplete="off" autoCapitalize="none"
           spellCheck={false} enterKeyHint="go" maxLength={120} placeholder="Enter a command" value={input}
           onChange={event => setInput(event.target.value)} onKeyDown={event => {
+            // Hand the keyboard back to the map hotkeys.
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.currentTarget.blur();
+              return;
+            }
             if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
             if (!history.current.length) return;
             event.preventDefault();
@@ -72,7 +78,7 @@ export function Terminal({ inputRef, busy, onCommand }: {
           }} />
         <button type="submit" disabled={busy || !input.trim()} aria-label="Enter command"><ArrowBendDownLeftIcon size={15} /></button>
       </form>
-      <footer className="pane-foot"><span>↑ ↓ command history</span><span>help · clear</span></footer>
+      <footer className="pane-foot"><span>↑ ↓ history · Esc map keys</span><span>help · clear</span></footer>
     </section>
   );
 }

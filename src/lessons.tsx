@@ -40,11 +40,11 @@ export const lessons: Record<MissionId, Lesson> = {
     slides: [
       {
         title: 'One active core out of four',
-        copy: <>At the center of Node 0 sits a 4-core <Term id="cpu">CPU</Term> die—but at boot, only <Term id="core">Core 0</Term> is powered on, giving you just <strong>3 clock cycles</strong>. The encircling <Term id="bus">System Bus</Term>, <Term id="ram">RAM ring</Term>, <Term id="database">Database</Term>, and <Term id="gpu">GPU</Term> are all dark.</>,
+        copy: <>At the center of Node 0 sits a 4-core <Term id="cpu">CPU</Term> die—but at boot, only <Term id="core">Core 0</Term> is powered on, giving you just <strong>3 clock cycles</strong>. The board around it is empty: <Term id="bus">System Bus</Term>, <Term id="ram">RAM</Term>, <Term id="database">Database</Term> and <Term id="gpu">GPU</Term> are blueprints you unlock and place yourself.</>,
         example: <dl className="lesson-devices">
           <div><dt>CPU Center Die</dt><dd>1/4 cores online (Core 0 · 3 cycles)</dd></div>
-          <div><dt>Ring 1 · System Bus</dt><dd>Offline · Encircles the 4-core CPU</dd></div>
-          <div><dt>Ring 2 · RAM Banks</dt><dd>Offline · Encircles CPU & Bus (reached via Bus)</dd></div>
+          <div><dt>System Bus</dt><dd>Locked · Connects everything to the CPU</dd></div>
+          <div><dt>RAM Banks</dt><dd>Locked · Must touch the System Bus</dd></div>
         </dl>,
       },
       {
@@ -76,13 +76,13 @@ export const lessons: Record<MissionId, Lesson> = {
   },
 
   'bus-unlock': {
-    title: 'The System Bus Ring & TypeScript Contracts',
+    title: 'The System Bus & TypeScript Contracts',
     slides: [
       {
-        title: 'Encircling the CPU: Address, Data & Control',
-        copy: <>Even with 4 cores online, your CPU is trapped on-die until you unlock the <Term id="bus">System Bus</Term> encircling it. Every real bus carries three channels: <strong>Address</strong> (where), <strong>Data</strong> (bits), and <strong>Control</strong> (<code>READ</code> / <code>WRITE</code>)—and every hop across the bus costs cycles.</>,
+        title: 'Leaving the die: Address, Data & Control',
+        copy: <>Even with 4 cores online, your CPU is trapped on-die until you unlock the <Term id="bus">System Bus</Term>. Every real bus carries three channels: <strong>Address</strong> (where), <strong>Data</strong> (bits), and <strong>Control</strong> (<code>READ</code> / <code>WRITE</code>)—and every hop across the bus costs cycles.</>,
         example: <dl className="lesson-devices">
-          <div><dt>Address Bus (16-bit)</dt><dd>Selects which slot in the encircling RAM ring to touch</dd></div>
+          <div><dt>Address Bus (16-bit)</dt><dd>Selects which slot in RAM to touch</dd></div>
           <div><dt>Data Bus (64-bit)</dt><dd>Carries 64-bit payloads—matching TypeScript numbers</dd></div>
           <div><dt>Control Bus (rw)</dt><dd>Signals READ or WRITE and enforces transfer timing</dd></div>
         </dl>,
@@ -96,16 +96,16 @@ export const lessons: Record<MissionId, Lesson> = {
   },
 
   'ram-unlock': {
-    title: 'Encircling RAM & Variables',
+    title: 'RAM & Variables',
     slides: [
       {
         title: 'Variables write typed slots across the Bus into RAM',
-        copy: <>Now that the <Term id="bus">System Bus</Term> ring is live, your CPU can reach the 4 <Term id="ram">RAM</Term> banks encircling it. Declaring a <Term id="variable">variable</Term> with <Term id="const">const</Term> or <Term id="let">let</Term> reserves a typed 64-bit slot in RAM so the CPU can read values back instead of recomputing them.</>,
+        copy: <>Now that the <Term id="bus">System Bus</Term> is live, your CPU can reach any <Term id="ram">RAM</Term> bank you attach to it. Declaring a <Term id="variable">variable</Term> with <Term id="const">const</Term> or <Term id="let">let</Term> reserves a typed 64-bit slot in RAM so the CPU can read values back instead of recomputing them.</>,
         example: <pre><code>{'// Compute 12 * 4 once, write over the Bus to RAM, read back twice:\nexport const baseSignal: '}<Token id="number">number</Token>{' = 12 * 4;\nexport const doubledSignal: '}<Token id="number">number</Token>{' = baseSignal * 2;\nexport const offsetSignal: '}<Token id="number">number</Token>{' = baseSignal + 10;'}</code></pre>,
       },
       {
         title: 'Fast, local—and volatile on exit',
-        copy: <>Every variable lives in your node’s encircling RAM ring while the process runs. The catch is <Term id="volatile">volatility</Term>: the instant Bun exits, the entire RAM ring flushes back to zero.</>,
+        copy: <>Every variable lives in your node’s RAM while the process runs. The catch is <Term id="volatile">volatility</Term>: the instant Bun exits, all of RAM flushes back to zero.</>,
         example: <dl className="lesson-values">
           <div><dt>0x00 baseSignal</dt><dd>48</dd></div>
           <div><dt>0x01 doubledSignal</dt><dd>96</dd></div>
@@ -148,7 +148,7 @@ export const lessons: Record<MissionId, Lesson> = {
     slides: [
       {
         title: 'Leaving RAM: external device boundaries',
-        copy: <>Your process owns its local <Term id="ram">RAM ring</Term>. Everything outside it—a <Term id="database">Database</Term>, a <Term id="gpu">GPU</Term>, or a scattered peer node—sits behind a <Term id="boundary">boundary</Term>. Crossing outward from the System Bus requires an <Term id="api">API</Term> contract.</>,
+        copy: <>Your process owns its local <Term id="ram">RAM</Term>. Everything outside it—a <Term id="database">Database</Term>, a <Term id="gpu">GPU</Term>, or another machine—sits behind a <Term id="boundary">boundary</Term>. Crossing outward from the System Bus requires an <Term id="api">API</Term> contract.</>,
         example: <dl className="lesson-devices">
           <div><dt>Inside Node 0 RAM</dt><dd>Direct typed bindings & call stack frames</dd></div>
           <div><dt>Across Storage Bus</dt><dd>Typed API requests validated by a contract</dd></div>
@@ -169,7 +169,7 @@ export const lessons: Record<MissionId, Lesson> = {
       {
         title: 'Why RAM cannot hold durable state',
         copy: <>Suppose you count node boots in RAM with <code>let ramCount = 0</code>. Because RAM is <Term id="volatile">volatile</Term>, every fresh process restarts at <code>0</code>. Durable <Term id="state">state</Term> must cross the Storage Bus into <Term id="persistence">persistent</Term> storage.</>,
-        example: <pre><code>{'// Process 1: ramCount -> 1  (process exits, RAM ring wiped!)\n// Process 2: ramCount -> 1  (state lost!)'}</code></pre>,
+        example: <pre><code>{'// Process 1: ramCount -> 1  (process exits, RAM wiped!)\n// Process 2: ramCount -> 1  (state lost!)'}</code></pre>,
       },
       {
         title: 'Crossing the Database API boundary',
@@ -219,7 +219,7 @@ export const lessons: Record<MissionId, Lesson> = {
   },
 
   scheduler: {
-    title: 'Workload Suitability & Growing the Network RTS',
+    title: 'Workload Suitability & Scheduling',
     slides: [
       {
         title: 'Not everything belongs across the GPU Bus',
@@ -232,8 +232,8 @@ export const lessons: Record<MissionId, Lesson> = {
         </dl>,
       },
       {
-        title: 'Live RTS waves & scattered peer nodes ahead',
-        copy: <>Once your <Term id="scheduler">workload scheduler</Term> clears the mixed wave within <code>12 CPU cycles</code> and zero wasted GPU dispatches, Node 0 flips into a <strong>continuous real-time RTS loop</strong> and unlocks the <strong>Optic Array (Vision I)</strong> on the east rim. Zoom out on the map to see the scattered identical peer nodes and <Term id="distributed">distributed systems</Term> waiting ahead.</>,
+        title: 'Put the same rules in your commander',
+        copy: <>Once your <Term id="scheduler">workload scheduler</Term> clears the mixed wave within <code>12 CPU cycles</code> with zero wasted GPU dispatches, you unlock the <strong>CPU Die</strong> blueprint and Vision I. The same routing rules work on the live board: <code>src/commander.ts</code> decides which waiting job goes to a core and which goes to a GPU.</>,
         example: <pre><code>{'case "parallel-batch": {\n  const out = job.values.length >= 4\n    ? gpu.map(job.values, x => x * 2)\n    : job.values.map(v => cpu.compute(() => v * 2));\n  return out.reduce((a, b) => a + b, 0);\n}'}</code></pre>,
       },
     ],

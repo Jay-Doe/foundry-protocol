@@ -6,6 +6,7 @@ import {
   CheckCircleIcon,
   CircuitryIcon,
   DesktopIcon,
+  EyeIcon,
   LockSimpleIcon,
   PlayCircleIcon,
   SpeakerHighIcon,
@@ -26,14 +27,18 @@ export function StartMenu({
   hasProgress,
   completedCount,
   totalMissions,
+  devMode = false,
   onEnterFoundry,
+  onStartVision,
   onOpenDocs,
 }: {
   initialStage?: StartMenuStage;
   hasProgress: boolean;
   completedCount: number;
   totalMissions: number;
+  devMode?: boolean;
   onEnterFoundry: () => void;
+  onStartVision?: (step: number, openBriefing?: boolean) => void;
   onOpenDocs: () => void;
 }) {
   const [stage, setStage] = useState<StartMenuStage>(initialStage);
@@ -53,6 +58,11 @@ export function StartMenu({
     onEnterFoundry();
   }
 
+  function launchVision(step: number, openBriefing = false) {
+    markCampaignStarted('typescript');
+    onStartVision?.(step, openBriefing);
+  }
+
   return (
     <div className="start-menu" role="region" aria-label="Foundry Protocol Start Menu">
       <div className="start-menu-inner">
@@ -62,6 +72,7 @@ export function StartMenu({
             <span>foundry<span>_</span>protocol</span>
           </div>
           <div className="start-menu-badges">
+            {devMode && <span className="dev-badge">DEV</span>}
             <span className="start-pill"><DesktopIcon size={14} weight="duotone" /> Desktop-first · Local PC execution</span>
             <button type="button" className="start-ghost-btn" onClick={onOpenDocs}>
               <BooksIcon size={16} /> Docs
@@ -80,11 +91,56 @@ export function StartMenu({
               <p className="start-eyebrow">NEW CAMPAIGN · SELECT YOUR STARTING LANGUAGE</p>
               <h1 id="start-heading" ref={headingRef} tabIndex={-1}>Boot Node 0 from bare silicon and grow the network.</h1>
               <p className="start-lead">
-                Learn systems engineering and programming with real files, native desktop Vim, and local Bun execution—starting as a lone CPU and unlocking RAM, contracts, Databases, GPUs, and live RTS network expansion.
+                Learn systems engineering and programming with real files, native desktop Vim, and local Bun execution—starting with a lone CPU core on an empty board, unlocking hardware with code, and commanding it all from your own scripts.
               </p>
             </div>
 
             <div className="language-grid" role="list" aria-label="Programming language tracks">
+              {devMode && onStartVision && (
+                <article role="listitem" className="language-card is-dev-vision">
+                  <div className="language-card-top">
+                    <span className="language-emblem emblem-vision" aria-hidden="true">CV</span>
+                    <div className="language-meta">
+                      <span className="language-stage is-dev-stage">
+                        <EyeIcon size={13} weight="fill" />
+                        Dev direct launch · 7 gates (V1–V7)
+                      </span>
+                      <h2>Computer Vision · Optic Array</h2>
+                    </div>
+                    <span className="dev-badge">DEV ONLY</span>
+                  </div>
+                  <p className="language-tagline">Frames, row-major indexing, GPU stencils, connected components, FIFO streams & centroid ML</p>
+                  <p className="language-summary">
+                    Skip the Stage 1 campaign and jump straight into any Vision mission with a valid Node 0 hardware preset and the Optic Array inspector open.
+                  </p>
+                  <div className="language-actions">
+                    <button
+                      type="button"
+                      className="start-primary-btn"
+                      onClick={() => launchVision(1, false)}
+                    >
+                      <EyeIcon size={18} weight="duotone" />
+                      <span>Start Computer Vision (V1)</span>
+                      <ArrowRightIcon size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="start-secondary-btn"
+                      onClick={() => launchVision(1, true)}
+                    >
+                      <PlayCircleIcon size={16} weight="duotone" />
+                      Watch Optic Array Briefing
+                    </button>
+                    <div className="dev-menu-jumps" role="group" aria-label="Jump to specific Vision mission">
+                      {[1, 2, 3, 4, 5, 6, 7].map(step => (
+                        <button key={step} type="button" onClick={() => launchVision(step, false)}>
+                          V{step}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </article>
+              )}
               {languageTracks.map(track => {
                 const available = track.status === 'available';
                 return (

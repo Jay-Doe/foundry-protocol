@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { initialFoundry, type FoundryState } from '../src/foundry-core';
 import { isVisionMission, missions, starterFiles } from '../src/missions';
-import { allowedCommand, runLiveWaveTick, runLocally } from './runner';
+import { COMMANDER_PATH } from '../src/missions';
+import { applyOrder, initialWorld, step, techOf, type Job, type World } from '../src/rts-core';
+import { allowedCommand, runCommander, runLocally } from './runner';
 
 const solutions: Partial<Record<(typeof missions)[number]['id'], string>> = {
   'cpu-boot': 'export default (14 * 3) + 6;\n',
@@ -102,7 +104,7 @@ const solutions: Partial<Record<(typeof missions)[number]['id'], string>> = {
   ].join('\n'),
 };
 
-test('completes all 10 concentric Stage 1 engineering gates and runs live RTS ticks', async () => {
+test('completes all 10 concentric Stage 1 engineering gates', async () => {
   const files = starterFiles();
   let state: FoundryState = initialFoundry();
   expect(state.cpuCores).toBe(1);
@@ -133,16 +135,6 @@ test('completes all 10 concentric Stage 1 engineering gates and runs live RTS ti
   expect(state.records['gpu-batch-sum']).toBe(164);
   expect(state.records['audit-total']).toBe(1);
   expect(state.wavesSettled).toBe(1);
-
-  // Execute continuous live RTS ticks directly against the player's saved scheduler!
-  for (const wave of [2, 3, 4]) {
-    const tick = await runLiveWaveTick(files, state, wave);
-    expect(tick.ok).toBe(true);
-    expect(tick.stderr).toBe('');
-    state = tick.foundry;
-  }
-  expect(state.wavesSettled).toBe(4);
-  expect(state.records['live-waves']).toBe(3);
 }, 30_000);
 
 test('enforces concentric gating: 4 cores -> Bus -> RAM -> DB -> GPU Bus -> GPU & workload suitability', async () => {
@@ -166,12 +158,12 @@ test('enforces concentric gating: 4 cores -> Bus -> RAM -> DB -> GPU Bus -> GPU 
   expect(m3TooEarly.matched).toBe(false);
   expect(m3TooEarly.stderr).toContain('Unlock all 4 CPU cores');
 
-  // M04 rejects unlocking encircling RAM before the System Bus ring is online!
+  // M04 rejects unlocking RAM before the System Bus is online!
   const fourCoresOnly: FoundryState = { ...initialFoundry(), cpuCores: 4, cyclesLeft: 12 };
   files['src/ram.ts'] = solutions['ram-unlock']!;
   const m4NoBus = await runLocally(missions[3], files, allowedCommand('bun run src/ram.ts')!, fourCoresOnly);
   expect(m4NoBus.matched).toBe(false);
-  expect(m4NoBus.stdout).toContain('System Bus ring');
+  expect(m4NoBus.stdout).toContain('Unlock the System Bus');
 
   // M04 rejects hardcoded numbers that do not read baseSignal from RAM.
   const busOnline: FoundryState = { ...fourCoresOnly, bus: true };
@@ -271,4 +263,55 @@ test('caps output and execution time locally', async () => {
   expect(listing.stdout).toContain('bus.ts');
   expect(listing.stdout).toContain('scheduler.ts');
   expect(listing.stdout).toContain('system.ts');
+}, 15_000);
+
+function boardWithJobs(foundry: FoundryState): World {
+  let world = initialWorld(techOf(foundry));
+  const receipt = applyOrder(world, { type: 'build', kind: 'bus', column: 1, row: 0 });
+  if (!receipt.ok) throw new Error(receipt.reason);
+  world = step({ ...receipt.world, nextArrival: 1e9 }).world;
+  world = step(world).world;
+  const job = (id: string): Job => ({ id, kind: 'small', items: 3, ram: 0, dueAt: 100 });
+  return { ...world, waiting: ['small-1', 'small-2', 'small-3'].map(job) };
+}
+const online: FoundryState = { ...initialFoundry(), cpuCores: 2, cyclesLeft: 6, bus: true, ram: true };
+
+test('the starter commander fills free cores and stops there', async () => {
+  const result = await runCommander(starterFiles(), COMMANDER_PATH, online, boardWithJobs(online));
+  expect(result).toEqual({
+    ok: true, stdout: '', stderr: '',
+    orders: ['small-1', 'small-2'].map(job => ({ type: 'run', job, on: 'cpu', cores: 1 })),
+  });
+}, 15_000);
+
+test('scripts see refusals immediately, build on the grid, and lose their orders when they crash', async () => {
+  const files = starterFiles();
+  files['src/opening.ts'] = [
+    'import { game, type StructureKind } from "./system.ts";',
+    'const wanted: StructureKind[] = ["ram", "gpu"];',
+    'for (const kind of wanted) {',
+    '  const site = game.findSite(kind);',
+    '  console.log(kind, site ? game.build(kind, site.column, site.row).ok : game.canBuild(kind, 1, 1));',
+    '}',
+    'console.log(game.run("small-1", { cores: 2 }));',
+    'console.log(game.dimms.free, game.cores.free);',
+    '',
+  ].join('\n');
+  const world = boardWithJobs(online);
+  const [mission] = missions;
+  const once = await runLocally(mission, files, allowedCommand('bun run src/opening.ts')!, online, world);
+  expect(once.stderr).toBe('');
+  expect(once.orders).toHaveLength(1);
+  expect(once.orders![0]).toMatchObject({ type: 'build', kind: 'ram' });
+  expect(once.stdout).toContain('ram true');
+  expect(once.stdout).toContain('GPU is locked');
+  expect(once.stdout).toContain('cannot be split');
+  expect(once.stdout).toContain('3 2');
+  expect(applyOrder(world, once.orders![0]!).ok).toBe(true);
+
+  files['src/opening.ts'] += 'throw new Error("boom");\n';
+  const crashed = await runCommander(files, 'src/opening.ts', online, world);
+  expect(crashed.ok).toBe(false);
+  expect(crashed.stderr).toContain('boom');
+  expect(crashed.orders).toEqual([]);
 }, 15_000);

@@ -163,7 +163,7 @@ Right now [desktop/main.cjs](../desktop/main.cjs) computes `isDev = process.env.
        - `v2–v7`: same plus `visionBus: true`, `vision: true` (so you can jump straight to pixels, stencils, blobs, stream, or classifier).
      - `dev state reset` — clears workspace back to Mission 01 boot state for clean regression checks.
      - `dev intro` — replays the `1280×720` Vision Manim briefing overlay on demand.
-   - Compact header **`DEV` strip** (rendered only when `devMode` is `true`): quick pills `V1 · V2 · V3 · V4 · V5 · V6 · V7`, `Briefing`, `Panel`, and `Reset` — plus a dev toggle to test the `Vision` panel against sample visible-seed traces immediately.
+   - *Superseded: the dev controls now sit in the mission panel (`I`), and its mission log jumps to any mission.* Compact header **`DEV` strip** (rendered only when `devMode` is `true`): quick pills `V1 · V2 · V3 · V4 · V5 · V6 · V7`, `Briefing`, `Panel`, and `Reset` — plus a dev toggle to test the `Vision` panel against sample visible-seed traces immediately.
    - Because presets only set valid `FoundryState` fields, [server/api.ts](../server/api.ts) (`createRunHandler` / `createTickHandler`) needs **zero** security relaxation.
 
 ## 5. Manim design & in-game presentation
@@ -212,6 +212,8 @@ Match existing resolutions exactly: **`1280×720 @ 30fps`** for the briefing fil
 - **Silent-first compatibility:** `ELEVENLABS_API_KEY` is currently unset in this environment. `render.sh` already skips audio cleanly (`-an`) when `.m4a` files are absent, and `beat_slot()` / `scene_edge()` fall back to tuned default durations, so all Manim MP4s + posters can be rendered and verified immediately, and narration tracks muxed in later with `REGENERATE_VOICEOVERS=1 ./lessons/render.sh vision`.
 
 ### 5.4 In-game presentation & Optic Array 3D site
+
+> **Superseded for placement:** the Optic Array is now a blueprint players place on the grid (see [rts.md](rts.md)). The fixed map site and `/api/tick` described in this document no longer exist.
 
 - **3D map site (mathematically verified):** place `camera` at **`site(4, 0, 0.9)`** in [src/factory-map.ts](../src/factory-map.ts) (replaces the earlier `site(6, 7, 0.9)` draft, which fell outside the `startView` frustum at `y=[87.9, 137.2]`).
   - Verified inside `startView` across all 7 [factory-world.test.ts](../src/factory-world.test.ts) viewports: `x ∈ [66.3, 77.9]`, `y ∈ [55.9, 75.6]`.

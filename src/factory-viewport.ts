@@ -1,35 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { OrthographicCamera, WebGLRenderer } from 'three';
-import type { FoundryState } from './foundry-core';
-import { fitScale, frameFactory, projectFactorySite, startView, zoomView } from './factory-camera';
-import { factorySites, type FactorySite } from './factory-map';
-import { bindMapNavigation, type Navigate } from './factory-navigation';
-import { createFactoryWorld } from './factory-world';
+import { fitScale, frameFactory, startView, zoomView } from './factory-camera';
+import { bindMapNavigation, type Navigate, type PointerTools } from './factory-navigation';
+import { createFactoryWorld, type FactoryScene } from './factory-world';
 
-const sites = Object.keys(factorySites) as FactorySite[];
-type Positions = Record<FactorySite, ReturnType<typeof projectFactorySite>>;
-
-function projectSites(camera: OrthographicCamera) {
-  return Object.fromEntries(sites.map(site => [site, projectFactorySite(camera, site)])) as Positions;
-}
-
-export function useFactoryViewport(foundry: FoundryState, paused: boolean) {
+export function useFactoryViewport(shown: FactoryScene, paused: boolean, tools: RefObject<PointerTools>) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const current = useRef({ foundry, paused });
+  const { world: state, cursor, selected } = shown;
+  const current = useRef({ shown, paused });
   const refresh = useRef<() => void>(null);
   const [unavailable, setUnavailable] = useState(false);
   const navigation = useRef<Navigate | null>(null);
-  const [map, setMap] = useState(() => {
-    const camera = new OrthographicCamera();
-    const view = startView(800, 400);
-    frameFactory(camera, view);
-    return { view, positions: projectSites(camera) };
-  });
+  const [view, setView] = useState(() => startView(800, 400));
 
   useEffect(() => {
-    current.current = { foundry, paused };
+    current.current = { shown: { world: state, cursor, selected }, paused };
     refresh.current?.();
-  }, [foundry, paused]);
+  }, [state, cursor, selected, paused]);
 
   useEffect(() => {
     const mountedCanvas = canvas.current;
@@ -76,7 +63,7 @@ export function useFactoryViewport(foundry: FoundryState, paused: boolean) {
     }
 
     function sync() {
-      world?.update(current.current.foundry, time, Boolean(canAnimate()));
+      world?.update(current.current.shown, time);
       if (canAnimate()) {
         if (!frame) frame = requestAnimationFrame(advance);
       } else {
@@ -94,11 +81,11 @@ export function useFactoryViewport(foundry: FoundryState, paused: boolean) {
       const start = startView(view.width, view.height);
       atStart = view.x === start.x && view.y === start.y && view.scale === start.scale;
       frameFactory(camera, view);
-      setMap({ view, positions: projectSites(camera) });
+      setView(view);
       if (!canAnimate()) draw();
     };
     navigation.current = navigate;
-    const unbind = bindMapNavigation(element, navigate);
+    const unbind = bindMapNavigation(element, navigate, tools);
 
     function resize() {
       const { clientWidth: width, clientHeight: height } = element;
@@ -126,7 +113,7 @@ export function useFactoryViewport(foundry: FoundryState, paused: boolean) {
 
     const sizer = new ResizeObserver(resize);
     sizer.observe(element);
-    world?.update(current.current.foundry, time, false);
+    world?.update(current.current.shown, time);
     resize();
 
     const visibility = new IntersectionObserver(([entry]) => {
@@ -157,5 +144,5 @@ export function useFactoryViewport(foundry: FoundryState, paused: boolean) {
   }, []);
 
   const navigate: Navigate = change => navigation.current?.(change);
-  return { canvas, ...map, unavailable, navigate };
+  return { canvas, view, unavailable, navigate };
 }
