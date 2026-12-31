@@ -6,7 +6,6 @@ import {
   activeCycleBudget,
   applyFoundryCall,
   CPU_CYCLES,
-  generateLiveWave,
   GPU_LANES,
   GPU_MIN_SUITABLE_BATCH,
   MAX_CPU_CORES,
@@ -20,6 +19,7 @@ import {
   type Workload,
   type WorkloadTrace,
 } from '../src/foundry-core';
+import { initialWorld, parseOrder, techOf, type Order, type World } from '../src/rts-core';
 import {
   blobsScene,
   captureScene,
@@ -44,20 +44,17 @@ import {
   type Mission,
   type ProjectFiles,
   type RunResult,
-  type TickResult,
+  type CommanderResult,
 } from '../src/missions';
 
 export const IMAGE = 'oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18';
 const OUTPUT_LIMIT = 24 * 1024;
 const MAX_FOUNDRY_CALLS = 128;
+const MAX_ORDERS = 128;
 const TIMEOUT_MS = 6_000;
 const docker = Bun.which('docker');
 
-const foundrySources = {
-  core: Bun.file(new URL('../src/foundry-core.ts', import.meta.url)),
-  sdk: Bun.file(new URL('../src/foundry-sdk.ts', import.meta.url)),
-  visionScenes: Bun.file(new URL('../src/vision-scenes.ts', import.meta.url)),
-};
+const sandboxModules = ['foundry-core.ts', 'foundry-sdk.ts', 'rts-core.ts', 'rts-sdk.ts', 'vision-scenes.ts'];
 
 export const SCHEDULER_MISSION_WAVE: Workload[] = [
   { id: 'ping-2', kind: 'small', values: [3, 5] },
@@ -149,7 +146,7 @@ if (mode === "cpu-boot") {
     hasKernel,
     outputs: hasKernel ? samples.map((s: number) => mod.kernel(s)) : [],
   });
-} else if (mode === "scheduler" || mode === "live-tick") {
+} else if (mode === "scheduler") {
   const hasFn = typeof mod.executeWorkload === "function";
   if (!hasFn) {
     emit("VERIFY", { hasFn: false });
@@ -332,6 +329,15 @@ function systemModuleStub() {
     '  type Window3x3,',
     '  type Workload,',
     '} from "../.foundry/foundry-sdk.ts";',
+    'export {',
+    '  game,',
+    '  type JobKind,',
+    '  type OrderResult,',
+    '  type PlacedStructure,',
+    '  type Processor,',
+    '  type StructureKind,',
+    '  type WaitingJob,',
+    '} from "../.foundry/rts-sdk.ts";',
     '',
   ].join('\n');
 }
@@ -346,12 +352,12 @@ interface RawExecResult {
 interface ParsedProtocol {
   stdout: string;
   stderr: string;
-  frames: { tag: 'FOUNDRY' | 'VERIFY' | 'JOB_START' | 'JOB_END'; payload: string }[];
+  frames: { tag: 'FOUNDRY' | 'VERIFY' | 'JOB_START' | 'JOB_END' | 'ORDER'; payload: string }[];
 }
 
 function parseProtocol(raw: RawExecResult): ParsedProtocol {
   const frames: ParsedProtocol['frames'] = [];
-  const cleaned = raw.stdout.replace(/\x1e(FOUNDRY|VERIFY|JOB_START|JOB_END) ([^\r\n\x1e\x1f]*)\x1f/g, (_, tag: string, payload: string) => {
+  const cleaned = raw.stdout.replace(/\x1e(FOUNDRY|VERIFY|JOB_START|JOB_END|ORDER) ([^\r\n\x1e\x1f]*)\x1f/g, (_, tag: string, payload: string) => {
     frames.push({ tag: tag as ParsedProtocol['frames'][number]['tag'], payload });
     return '';
   });
@@ -360,6 +366,17 @@ function parseProtocol(raw: RawExecResult): ParsedProtocol {
     stderr: terminalText(raw.stderr),
     frames,
   };
+}
+
+/** Orders a script issued through `game`. The client re-checks each one against the live world. */
+function parseOrders(frames: ParsedProtocol['frames']): Order[] {
+  return frames.filter(frame => frame.tag === 'ORDER').slice(0, MAX_ORDERS).flatMap(frame => {
+    try {
+      return parseOrder(JSON.parse(frame.payload)) ?? [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 async function spawnBounded(cmd: string[], cwd: string, env: Record<string, string>): Promise<RawExecResult> {
@@ -397,41 +414,37 @@ async function spawnBounded(cmd: string[], cwd: string, env: Record<string, stri
   }
 }
 
-async function stageLocalWorkspace(
-  files: ProjectFiles,
-  foundry: FoundryState,
-  verifyScript?: string,
-) {
-  const [core, sdk, visionScenes] = await Promise.all([
-    foundrySources.core.text(),
-    foundrySources.sdk.text(),
-    foundrySources.visionScenes.text(),
-  ]);
+interface Execution {
+  files: ProjectFiles;
+  command: string[];
+  foundry: FoundryState;
+  world?: World;
+  verifyScript?: string;
+  extraEnv?: Record<string, string>;
+}
+
+/** Every file a run needs, keyed by path relative to its working directory. */
+async function sandboxFiles({ files, foundry, world, verifyScript }: Execution) {
+  const staged: Record<string, string> = {
+    ...files,
+    [SYSTEM_API_PATH]: systemModuleStub(),
+    '.foundry/state.json': JSON.stringify(foundry),
+    '.foundry/world.json': JSON.stringify(world ?? initialWorld(techOf(foundry))),
+  };
+  await Promise.all(sandboxModules.map(async name => {
+    staged[`.foundry/${name}`] = await Bun.file(new URL(`../src/${name}`, import.meta.url)).text();
+  }));
+  if (verifyScript) staged['.foundry/verify.ts'] = verifyScript;
+  return staged;
+}
+
+async function execLocal(execution: Execution): Promise<RawExecResult> {
+  const { command, verifyScript, extraEnv } = execution;
   const dir = await mkdtemp(path.join(os.tmpdir(), 'foundry-protocol-'));
   await mkdir(path.join(dir, 'src'), { recursive: true, mode: 0o700 });
   await mkdir(path.join(dir, '.foundry'), { recursive: true, mode: 0o700 });
-  for (const [file, contents] of Object.entries(files)) {
-    await Bun.write(path.join(dir, file), contents);
-  }
-  await Bun.write(path.join(dir, '.foundry/foundry-core.ts'), core);
-  await Bun.write(path.join(dir, '.foundry/foundry-sdk.ts'), sdk);
-  await Bun.write(path.join(dir, '.foundry/vision-scenes.ts'), visionScenes);
-  await Bun.write(path.join(dir, '.foundry/state.json'), JSON.stringify(foundry));
-  await Bun.write(path.join(dir, SYSTEM_API_PATH), systemModuleStub());
-  if (verifyScript) {
-    await Bun.write(path.join(dir, '.foundry/verify.ts'), verifyScript);
-  }
-  return dir;
-}
-
-async function execLocal(
-  files: ProjectFiles,
-  command: string[],
-  foundry: FoundryState,
-  verifyScript?: string,
-  extraEnv?: Record<string, string>,
-): Promise<RawExecResult> {
-  const dir = await stageLocalWorkspace(files, foundry, verifyScript);
+  await Promise.all(Object.entries(await sandboxFiles(execution)).map(([file, contents]) =>
+    Bun.write(path.join(dir, file), contents)));
   const bunBin = process.execPath;
   const actualCmd = command[0] === 'bun'
     ? [bunBin, ...(verifyScript ? ['run', '.foundry/verify.ts'] : command.slice(1))]
@@ -452,34 +465,18 @@ async function execLocal(
 
 const DOCKER_STAGE_AND_RUN = `
   import { mkdir } from "node:fs/promises";
-  const { files, command, foundry, core, sdk, visionScenes, apiPath, systemStub, verifyScript } = await Bun.stdin.json();
+  const { staged, command } = await Bun.stdin.json();
   await mkdir("src", { mode: 0o700 });
   await mkdir(".foundry", { mode: 0o700 });
-  for (const [file, contents] of Object.entries(files)) await Bun.write(file, contents);
-  await Bun.write(".foundry/foundry-core.ts", core);
-  await Bun.write(".foundry/foundry-sdk.ts", sdk);
-  await Bun.write(".foundry/vision-scenes.ts", visionScenes);
-  await Bun.write(".foundry/state.json", JSON.stringify(foundry));
-  await Bun.write(apiPath, systemStub);
-  if (verifyScript) await Bun.write(".foundry/verify.ts", verifyScript);
-  const runCmd = verifyScript ? ["bun", "run", ".foundry/verify.ts"] : command;
-  const child = Bun.spawn(runCmd, { stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+  for (const [file, contents] of Object.entries(staged)) await Bun.write(file, contents);
+  const child = Bun.spawn(command, { stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   process.exit(await child.exited);
 `;
 
-async function execDocker(
-  files: ProjectFiles,
-  command: string[],
-  foundry: FoundryState,
-  verifyScript?: string,
-  extraEnv?: Record<string, string>,
-): Promise<RawExecResult> {
+async function execDocker(execution: Execution): Promise<RawExecResult> {
+  const { command, verifyScript, extraEnv } = execution;
   if (!docker) throw new RunnerUnavailable('Install Docker to run with FOUNDRY_RUNNER=docker.');
-  const [core, sdk, visionScenes] = await Promise.all([
-    foundrySources.core.text(),
-    foundrySources.sdk.text(),
-    foundrySources.visionScenes.text(),
-  ]);
+  const staged = await sandboxFiles(execution);
   const name = `foundry-protocol-${crypto.randomUUID()}`;
   const dockerExtraEnv = Object.entries(extraEnv ?? {}).map(([k, v]) => `--env=${k}=${v}`);
   const create = Bun.spawn([docker, 'create', '--name', name, '--label', 'app=foundry-protocol',
@@ -500,8 +497,7 @@ async function execDocker(
     }
     const child = Bun.spawn([docker, 'start', '--attach', '--interactive', name], {
       stdin: new Blob([JSON.stringify({
-        files, command, foundry, core, sdk, visionScenes,
-        apiPath: SYSTEM_API_PATH, systemStub: systemModuleStub(), verifyScript,
+        staged, command: verifyScript ? ['bun', 'run', '.foundry/verify.ts'] : command,
       })]),
       stdout: 'pipe', stderr: 'pipe',
     });
@@ -755,13 +751,7 @@ function formatWaveTable(traces: WorkloadTrace[], cyclesUsed: number, budget: nu
   return [header, ...rows].join('\n');
 }
 
-type Executor = (
-  files: ProjectFiles,
-  command: string[],
-  foundry: FoundryState,
-  verifyScript?: string,
-  extraEnv?: Record<string, string>,
-) => Promise<RawExecResult>;
+type Executor = (execution: Execution) => Promise<RawExecResult>;
 
 async function executeMissionCommand(
   executor: Executor,
@@ -769,9 +759,10 @@ async function executeMissionCommand(
   files: ProjectFiles,
   command: string[],
   initial: FoundryState,
+  world?: World,
 ): Promise<RunResult> {
   if (!(command[0] === 'bun' && command[1] === 'run')) {
-    const raw = await executor(files, command, initial);
+    const raw = await executor({ files, command, foundry: initial });
     return {
       stdout: terminalText(raw.stdout),
       stderr: terminalText(raw.stderr),
@@ -786,7 +777,7 @@ async function executeMissionCommand(
     ? buildVerifyScript(targetFile, mission.id, mission.id === 'scheduler' ? SCHEDULER_MISSION_WAVE : undefined)
     : undefined;
 
-  const raw = await executor(files, command, initial, verifyScript);
+  const raw = await executor({ files, command, foundry: initial, world, verifyScript });
   const parsed = parseProtocol(raw);
   const successful = !raw.stopped && raw.exitCode === 0;
   const initialBudget = activeCycleBudget(initial);
@@ -850,6 +841,7 @@ async function executeMissionCommand(
       exitCode: 0,
       foundry: session.foundry,
       telemetry,
+      orders: parseOrders(parsed.frames),
     };
   }
 
@@ -902,7 +894,7 @@ async function executeMissionCommand(
 
     case 'bus-unlock': {
       if (initial.cpuCores < MAX_CPU_CORES) {
-        notes.push('Unlock all 4 CPU cores in Mission 02 before energizing the System Bus ring.');
+        notes.push('Unlock all 4 CPU cores in Mission 02 before energizing the System Bus.');
         break;
       }
       const ack = verify?.ack as { ok?: boolean; address?: number; op?: string; data?: number } | null | undefined;
@@ -912,16 +904,16 @@ async function executeMissionCommand(
 
       if (session.foundry.bus && wrote48 && read48 && ackOk) {
         matched = true;
-        telemetry.summary = `System Bus ring online (16-bit addr / 64-bit data / rw) · WRITE→READ 48 verified (${telemetry.cpuCyclesUsed}/${session.cycleBudget} cycles).`;
+        telemetry.summary = `System Bus online (16-bit addr / 64-bit data / rw) · WRITE→READ 48 verified (${telemetry.cpuCyclesUsed}/${session.cycleBudget} cycles).`;
         notes.push(
-          'SYSTEM BUS RING TRACE (encircling 4-core CPU):',
+          'SYSTEM BUS TRACE (4-core CPU):',
           '  CONFIG  16-bit Address · 64-bit Data · R/W Control ✓',
           ...session.busTransfers.map(t =>
             `  ${t.op === 'WRITE' ? 'TX WRITE' : 'RX READ '}  addr=0x${t.address.toString(16).padStart(2, '0')}  data=${t.data}  (1 CPU cycle)`,
           ),
         );
       } else if (!session.foundry.bus) {
-        notes.push('Configure the System Bus ring with configureBus({ addressBits: 16, dataBits: 64, control: "rw" }).');
+        notes.push('Configure the System Bus with configureBus({ addressBits: 16, dataBits: 64, control: "rw" }).');
       } else if (!wrote48) {
         notes.push('Send a WRITE frame first: busTransfer({ address: 0, op: "WRITE", data: 48 }).');
       } else {
@@ -932,7 +924,7 @@ async function executeMissionCommand(
 
     case 'ram-unlock': {
       if (!initial.bus) {
-        notes.push('Unlock the System Bus ring in Mission 03 before addressing the encircling RAM banks.');
+        notes.push('Unlock the System Bus in Mission 03 before addressing RAM.');
         break;
       }
       const byName = new Map(ast.variables.map(v => [v.name, v]));
@@ -968,9 +960,9 @@ async function executeMissionCommand(
       const valuesOk = verify?.baseSignal === 48 && verify?.doubledSignal === 96 && verify?.offsetSignal === 58;
 
       notes.push(
-        'RAM RING ALLOCATION TRACE (across System Bus · volatile):',
+        'RAM ALLOCATION TRACE (across System Bus · volatile):',
         ...ramSlots.map(s => `  ${s.address}  ${s.kind} ${s.name}: ${s.type} = ${s.value}`),
-        'Process exited (0) → RAM ring flushed.',
+        'Process exited (0) → RAM flushed.',
       );
 
       if (valuesOk && typedOk && baseComputed && reusesRam) {
@@ -991,7 +983,7 @@ async function executeMissionCommand(
 
     case 'functions': {
       if (!initial.ram) {
-        notes.push('Unlock the encircling RAM ring in Mission 04 before pushing function call-stack frames.');
+        notes.push('Unlock RAM in Mission 04 before pushing function call-stack frames.');
         break;
       }
       const fnByName = new Map(ast.functions.map(f => [f.name, f]));
@@ -1062,7 +1054,7 @@ async function executeMissionCommand(
       const prev = initial.records['boot-count'] ?? 0;
       const afterRun1 = session.foundry.records['boot-count'];
 
-      const rawRun2 = await executor(files, command, session.foundry, verifyScript);
+      const rawRun2 = await executor({ files, command, foundry: session.foundry, verifyScript });
       const parsedRun2 = parseProtocol(rawRun2);
       if (rawRun2.stopped || rawRun2.exitCode !== 0) {
         return {
@@ -1095,7 +1087,7 @@ async function executeMissionCommand(
         session.foundry = replay2.session.foundry;
         telemetry.summary = `Database persisted boot-count across 2 fresh processes (${prev} → ${afterRun1} → ${afterRun2}).`;
         notes.push(
-          'TWO-RUN PERSISTENCE CHECK (RAM ring wiped between processes):',
+          'TWO-RUN PERSISTENCE CHECK (RAM wiped between processes):',
           `  Process 1 → db["boot-count"] = ${afterRun1}`,
           `  Process 2 (fresh RAM) → db["boot-count"] = ${afterRun2} ✓`,
         );
@@ -1225,13 +1217,13 @@ async function executeMissionCommand(
 
       const hiddenResults: { seed: number; ok: boolean; error?: string }[] = [];
       for (const seed of HIDDEN_SEEDS.histogram) {
-        const probeRaw = await executor(
+        const probeRaw = await executor({
           files,
           command,
-          { ...initial, visionBus: true, vision: true },
-          buildVerifyScript(targetFile, `vision-histogram-probe:${seed}`),
-          { FOUNDRY_PROBE_SEED: String(seed) },
-        );
+          foundry: { ...initial, visionBus: true, vision: true },
+          verifyScript: buildVerifyScript(targetFile, `vision-histogram-probe:${seed}`),
+          extraEnv: { FOUNDRY_PROBE_SEED: String(seed) },
+        });
         const probeParsed = parseProtocol(probeRaw);
         const probeReplay = replayProtocol({ ...initial, visionBus: true, vision: true }, probeParsed.frames);
         if (probeRaw.exitCode !== 0 || probeReplay.error) {
@@ -1515,8 +1507,9 @@ export async function runLocally(
   files: ProjectFiles,
   command: string[],
   foundry: FoundryState,
+  world?: World,
 ): Promise<RunResult> {
-  return executeMissionCommand(execLocal, mission, files, command, foundry);
+  return executeMissionCommand(execLocal, mission, files, command, foundry, world);
 }
 
 export async function runInDocker(
@@ -1524,8 +1517,9 @@ export async function runInDocker(
   files: ProjectFiles,
   command: string[],
   foundry: FoundryState,
+  world?: World,
 ): Promise<RunResult> {
-  return executeMissionCommand(execDocker, mission, files, command, foundry);
+  return executeMissionCommand(execDocker, mission, files, command, foundry, world);
 }
 
 export async function runWorkspaceCommand(
@@ -1533,80 +1527,29 @@ export async function runWorkspaceCommand(
   files: ProjectFiles,
   command: string[],
   foundry: FoundryState,
+  world?: World,
 ): Promise<RunResult> {
   return process.env.FOUNDRY_RUNNER === 'docker'
-    ? runInDocker(mission, files, command, foundry)
-    : runLocally(mission, files, command, foundry);
+    ? runInDocker(mission, files, command, foundry, world)
+    : runLocally(mission, files, command, foundry, world);
 }
 
-export async function runLiveWaveTick(
+/** Run a deployed commander script once against the live world and collect its orders. */
+export async function runCommander(
   files: ProjectFiles,
+  file: string,
   foundry: FoundryState,
-  waveNumber: number,
-): Promise<TickResult> {
-  const wave = generateLiveWave(waveNumber);
-  const verifyScript = buildVerifyScript('src/scheduler.ts', 'live-tick', wave);
+  world: World,
+): Promise<CommanderResult> {
   const executor = process.env.FOUNDRY_RUNNER === 'docker' ? execDocker : execLocal;
-  const raw = await executor(files, ['bun', 'run', './src/scheduler.ts'], foundry, verifyScript);
-  const parsed = parseProtocol(raw);
-  const budget = activeCycleBudget(foundry);
-
-  if (raw.stopped || raw.exitCode !== 0) {
-    const overload = parsed.stderr.includes('CPU cycle budget exhausted');
-    const telemetry = emptyTelemetry(foundry, overload ? budget : 0);
-    telemetry.overload = overload;
-    return {
-      waveNumber,
-      ok: false,
-      stderr: parsed.stderr || (raw.stopped === 'time' ? 'Live wave timed out.' : 'Scheduler crashed on live wave.'),
-      foundry,
-      telemetry,
-    };
-  }
-
-  const replay = replayProtocol(foundry, parsed.frames, wave);
-  const { session, jobTraces } = replay;
-  const telemetry: RunTelemetry = {
-    cpuCyclesUsed: session.cycleBudget - session.foundry.cyclesLeft,
-    cpuCyclesBudget: session.cycleBudget,
-    cpuCoresActive: session.foundry.cpuCores,
-    busTransfers: [...session.busTransfers],
-    gpuDispatchCycles: session.gpuDispatchCycles,
-    gpuItems: session.gpuItems,
-    gpuWaves: session.gpuWaves,
-    gpuUnsuitableCalls: session.gpuUnsuitableCalls,
-    ramSlots: [],
-    ramFlushed: true,
-    dbReads: session.dbReads,
-    dbWrites: session.dbWrites,
-    stackCalls: 0,
-    workloads: jobTraces,
-    overload: Boolean(replay.error?.includes('CPU cycle budget exhausted')),
-  };
-
-  if (replay.error) {
-    return {
-      waveNumber,
-      ok: false,
-      stderr: replay.error,
-      foundry,
-      telemetry,
-    };
-  }
-
-  const allOk = jobTraces.length === wave.length && jobTraces.every(t => t.ok) && telemetry.gpuUnsuitableCalls === 0;
-  if (allOk) {
-    session.foundry.wavesSettled += 1;
-    telemetry.summary = `Wave #${waveNumber} settled · CPU ${telemetry.cpuCyclesUsed}/${session.cycleBudget} · GPU ${telemetry.gpuWaves}w`;
-  } else {
-    telemetry.summary = `Wave #${waveNumber} degraded · check scheduler routing`;
-  }
-
+  const raw = await executor({ files, command: ['bun', 'run', `./${file}`], foundry, world });
+  const { stdout, stderr, frames } = parseProtocol(raw);
+  const ok = !raw.stopped && raw.exitCode === 0;
   return {
-    waveNumber,
-    ok: allOk,
-    stderr: allOk ? '' : jobTraces.filter(t => !t.ok).map(t => `${t.id}: ${t.note ?? 'wrong output'}`).join('; '),
-    foundry: allOk ? session.foundry : foundry,
-    telemetry,
+    ok,
+    stdout,
+    stderr: raw.stopped ? `Stopped at the ${raw.stopped} limit.` : stderr,
+    // A crashed script issues nothing, so a half-finished plan never reaches the node.
+    orders: ok ? parseOrders(frames) : [],
   };
 }

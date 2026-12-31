@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowRightIcon, BookOpenIcon, BooksIcon, CaretDownIcon, CaretRightIcon, CheckIcon, CircuitryIcon, CompassIcon, HouseIcon, LightbulbIcon, LockSimpleIcon, PlayCircleIcon } from '@phosphor-icons/react';
 import '@fontsource/barlow/latin-400.css';
@@ -23,6 +23,7 @@ import { StartMenu, type StartMenuStage } from './start-menu';
 import { shouldShowStartMenu } from './start-menu-data';
 import { Terminal, type Entry } from './terminal';
 import {
+  COMMANDER_PATH,
   isProjectPath,
   isVisionMission,
   missions,
@@ -33,8 +34,9 @@ import {
   type MissionId,
   type ProjectFiles,
   type RunResult,
-  type TickResult,
 } from './missions';
+import { level, resources, sla } from './rts-core';
+import { useRts } from './use-rts';
 import { getTerm } from './vocabulary';
 import './styles.css';
 
@@ -71,17 +73,10 @@ function App() {
   const [attempted, setAttempted] = useState<MissionId[]>([]);
   const [saveUnavailable, setSaveUnavailable] = useState(false);
   const [telemetry, setTelemetry] = useState<RunTelemetry>();
-  const [rtsPaused, setRtsPaused] = useState(false);
-  const [rtsSpeed, setRtsSpeed] = useState<1 | 2>(1);
-  const [rtsWaveNumber, setRtsWaveNumber] = useState(1);
-  const [rtsLastOk, setRtsLastOk] = useState(true);
 
   const terminalInput = useRef<HTMLInputElement>(null);
   const editor = useRef<EditorHandle>(null);
   const hint = useRef<HTMLDetailsElement>(null);
-  const tickInFlight = useRef(false);
-  const projectRef = useRef(project);
-  projectRef.current = project;
 
   const mission = missions[project.index]!;
   const done = project.completed.includes(mission.id);
@@ -133,49 +128,15 @@ function App() {
     }).catch(() => {});
   }, [project, diskHydrated]);
 
-  const executeLiveTick = useCallback(async () => {
-    if (tickInFlight.current || busy) return;
-    const snap = projectRef.current;
-    if (!snap.foundry.realtime) return;
-    tickInFlight.current = true;
-    const nextWave = rtsWaveNumber + 1;
-    try {
-      const response = await fetch('/api/tick', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          files: snap.files,
-          foundry: snap.foundry,
-          waveNumber: nextWave,
-        }),
-      });
-      if (!response.ok) return;
-      const tick = await response.json() as TickResult;
-      setRtsWaveNumber(tick.waveNumber);
-      setRtsLastOk(tick.ok);
-      setTelemetry(tick.telemetry);
-      setProject(previous => ({ ...previous, foundry: tick.foundry }));
-    } catch {
-      /* Next tick will retry automatically. */
-    } finally {
-      tickInFlight.current = false;
-    }
-  }, [busy, rtsWaveNumber]);
-
-  // Continuous real-time RTS tick loop unlocks after Mission 10!
-  useEffect(() => {
-    if (!project.foundry.realtime || rtsPaused || paused || menuStage || tourOpen || lessonId || visionBriefingOpen || docsQuery !== undefined) {
-      return;
-    }
-    const intervalMs = rtsSpeed === 2 ? 1800 : 3600;
-    const id = window.setInterval(() => {
-      void executeLiveTick();
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [project.foundry.realtime, rtsPaused, paused, rtsSpeed, menuStage, tourOpen, lessonId, visionBriefingOpen, docsQuery, executeLiveTick]);
+  const dialogOpen = Boolean(menuStage || tourOpen || lessonId || visionBriefingOpen || docsQuery !== undefined);
+  const rts = useRts({
+    foundry: diskHydrated ? project.foundry : undefined,
+    files: project.files,
+    suspended: dialogOpen,
+  });
 
   useEffect(() => {
-    if (menuStage || tourOpen || lessonId || visionBriefingOpen || docsQuery !== undefined) return;
+    if (dialogOpen) return;
     function switchPane(event: KeyboardEvent) {
       if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
       const key = event.key.toLowerCase();
@@ -196,7 +157,7 @@ function App() {
     }
     window.addEventListener('keydown', switchPane, true);
     return () => window.removeEventListener('keydown', switchPane, true);
-  }, [mission.file, openFile, menuStage, tourOpen, lessonId, visionBriefingOpen, docsQuery]);
+  }, [mission.file, openFile, dialogOpen]);
 
   function jumpToVision(step: number) {
     const idx = VISION_START_INDEX + Math.max(0, Math.min(6, step - 1));
@@ -224,6 +185,7 @@ function App() {
       index: 0,
       foundry: initialFoundry(),
     });
+    rts.reset(initialFoundry());
   }
 
   function isMissionUnlocked(index: number) {
@@ -327,31 +289,46 @@ function App() {
         const target = jumpToVision(step);
         return say(`[DEV] Jumped to V${step} · ${target.name} (optic=${step >= 2 ? 'online' : 'handshake ready'})`, 'success');
       }
-      return say('Usage: dev vision v1..v7 | dev intro | dev state reset', 'error');
+      if (parts[1] === 'unlock') {
+        setProject(previous => ({ ...previous, foundry: devVisionFoundry(true) }));
+        return say('[DEV] Every blueprint unlocked.', 'success');
+      }
+      return say('Usage: dev unlock | dev vision v1..v7 | dev intro | dev state reset', 'error');
+    }
+    if (parts[0] === 'deploy') {
+      const path = parts[1]?.replace(/^\.\//, '') ?? COMMANDER_PATH;
+      if (parts.length > 2 || !path.endsWith('.ts') || !(path in project.files)) return say('Usage: deploy [src/<file>.ts]', 'error');
+      rts.deploy(path);
+      return say(`${path} deployed. It runs once per second; recall stops it.`, 'success');
+    }
+    if (command === 'recall') {
+      if (!rts.commander) return say('No commander is deployed.', 'system');
+      rts.deploy(undefined);
+      return say(`${rts.commander} recalled.`, 'system');
     }
     if (parts[0] === 'rts') {
-      if (!project.foundry.realtime) {
-        return say('Continuous real-time RTS loop unlocks after Mission 10 (Route mixed workloads).', 'system');
-      }
-      if (parts[1] === 'pause') {
-        setRtsPaused(true);
-        return say('RTS real-time wave loop paused.', 'system');
-      }
-      if (parts[1] === 'resume') {
-        setRtsPaused(false);
-        return say('RTS real-time wave loop resumed.', 'system');
+      if (parts[1] === 'pause' || parts[1] === 'resume') {
+        rts.setPaused(parts[1] === 'pause');
+        return say(`Clock ${parts[1]}d.`, 'system');
       }
       if (parts[1] === 'step') {
-        await executeLiveTick();
-        return say(`Stepped live wave #${rtsWaveNumber + 1}.`, 'system');
+        rts.advance();
+        return say('Advanced one tick.', 'system');
+      }
+      if (parts[1] === 'reset') {
+        rts.reset(project.foundry);
+        return say('Board cleared. Your unlocked blueprints are kept.', 'system');
       }
       if (parts[1] === 'status' || parts.length === 1) {
-        return say(
-          `RTS ${rtsPaused ? 'PAUSED' : 'LIVE'} (${rtsSpeed}x) · waves settled: ${project.foundry.wavesSettled} · GPU waves: ${project.foundry.gpuWavesTotal} · last wave: ${rtsLastOk ? 'SLA OK' : 'DEGRADED'}`,
-          rtsLastOk ? 'success' : 'error',
-        );
+        const { cores, ram, gpus, lanes, dimms } = resources(rts.world);
+        return say([
+          `cores ${cores.free}/${cores.total} free · RAM ${ram.free}/${ram.total} GB free · GPUs ${gpus.free}/${gpus.total} free`,
+          `PCIe ${lanes.free}/${lanes.total} lanes free · DIMM ${dimms.free}/${dimms.total} slots free`,
+          `load ${level(rts.world)} · SLA ${sla(rts.world) ?? 100}% · ${rts.world.completed} done · ${rts.world.missed} missed`,
+          `commander: ${rts.commander ?? 'none'}`,
+        ].join('\n'));
       }
-      return say('Usage: rts status | pause | resume | step', 'error');
+      return say('Usage: rts status | pause | resume | step | reset', 'error');
     }
     if (command === 'help') return say([
       'ls [src]                 list saved files', 'pwd                      show the working directory',
@@ -363,8 +340,9 @@ function App() {
       'menu | why-ts            open the start menu or Why TypeScript briefing',
       'vision status|frame|panel|intro  inspect the Optic Array vision module',
       'missions                 list missions', 'mission next | <n>       switch missions',
-      ...(devMode ? ['dev vision v1..v7|intro|state reset  jump & test directly (dev mode)'] : []),
-      'rts status|pause|resume  control the live RTS wave loop (Stage 1 capstone+)',
+      ...(devMode ? ['dev unlock               unlock every blueprint (dev mode)', 'dev vision v1..v7|intro|state reset  jump & test directly (dev mode)'] : []),
+      'deploy [file] | recall   run a script every second as autopilot, or stop it',
+      'rts status|pause|resume|step|reset  inspect and control the board',
       'factory pause | resume   control 3D animations', 'clear                    clear terminal output',
     ].join('\n'));
     if (command === 'missions') return say(missions.map((item, index) => {
@@ -409,7 +387,7 @@ function App() {
     try {
       const response = await fetch('/api/run', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command, missionId: mission.id, files: project.files, foundry: project.foundry }),
+        body: JSON.stringify({ command, missionId: mission.id, files: project.files, foundry: project.foundry, world: rts.world }),
       });
       const result = await response.json() as RunResult | { error: string };
       if ('error' in result) return say(result.error, 'error');
@@ -421,6 +399,11 @@ function App() {
       if (result.telemetry) {
         setTelemetry(result.telemetry);
         if (result.telemetry.vision) setVisionPanelOpen(true);
+      }
+      if (result.orders?.length) {
+        const refused = rts.issueAll(result.orders);
+        entries.push({ tone: 'success', text: `${result.orders.length - refused.length} of ${result.orders.length} orders accepted.` });
+        if (refused.length) entries.push({ tone: 'error', text: [...new Set(refused)].join('\n') });
       }
       if (result.matched !== undefined) setAttempted(previous => previous.includes(mission.id) ? previous : [...previous, mission.id]);
       if (result.foundry || result.matched) {
@@ -435,7 +418,7 @@ function App() {
         const isCapstone = mission.id === 'scheduler';
         if (isCapstone) setVisionBriefingOpen(true);
         const suffix = isCapstone
-          ? ' Stage 1 complete — live RTS waves are running and Optic Array (Vision I) is now unlocked! Type mission next.'
+          ? ' Stage 1 complete, and Vision I is now unlocked! Type mission next.'
           : project.index + 1 < missions.length
             ? ' Type mission next to continue.'
             : ' All engineering gates complete!';
@@ -459,7 +442,12 @@ function App() {
           hasProgress={hasEnteredCampaign || project.completed.length > 0}
           completedCount={project.completed.length}
           totalMissions={missions.length}
+          devMode={devMode}
           onEnterFoundry={enterFoundry}
+          onStartVision={(step, openBriefing) => {
+            jumpToVision(step);
+            if (openBriefing) setVisionBriefingOpen(true);
+          }}
           onOpenDocs={() => setDocsQuery('')}
         />
       ) : (
@@ -471,7 +459,7 @@ function App() {
               </button>
               <div className="campaign">
                 <span>{isVisionMission(mission) ? 'TYPESCRIPT · OPTIC ARRAY' : 'TYPESCRIPT · STAGE 1'}</span>
-                <strong>{isVisionMission(mission) ? 'Computer Vision' : 'Boot Node 0'}</strong>
+                <strong>{isVisionMission(mission) ? 'Computer Vision' : 'Build Node 0'}</strong>
               </div>
               <div className="top-progress" aria-label={`${project.completed.length} of ${missions.length} engineering gates passed`}>
                 <span>GATES</span>
@@ -508,27 +496,19 @@ function App() {
                 ))}
                 <button type="button" onClick={() => setVisionBriefingOpen(true)}>Briefing</button>
                 <button type="button" onClick={() => setVisionPanelOpen(p => !p)}>Panel</button>
+                <button type="button" onClick={() => setProject(previous => ({ ...previous, foundry: devVisionFoundry(true) }))}>Unlock all</button>
                 <button type="button" onClick={resetWorkspace}>Reset</button>
               </div>
             )}
           </header>
           <main className="shell">
             <Factory
-              foundry={project.foundry}
-              focusDevice={mission.device}
-              paused={paused}
-              telemetry={telemetry}
+              rts={rts}
+              interactive={!dialogOpen}
+              animationsPaused={paused}
+              framesProcessed={project.foundry.framesProcessed}
               visionActive={visionPanelOpen}
               onOpenVisionPanel={() => setVisionPanelOpen(prev => !prev)}
-              rts={{
-                paused: rtsPaused,
-                speed: rtsSpeed,
-                waveNumber: rtsWaveNumber,
-                lastOk: rtsLastOk,
-                onTogglePause: () => setRtsPaused(p => !p),
-                onStep: () => { void executeLiveTick(); },
-                onToggleSpeed: () => setRtsSpeed(s => (s === 1 ? 2 : 1)),
-              }}
             />
             <aside className="quest-rail" aria-label="Missions" data-tour="brief">
               <section className="brief" aria-labelledby="mission-title">

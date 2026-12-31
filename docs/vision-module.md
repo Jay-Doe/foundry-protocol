@@ -213,6 +213,8 @@ Match existing resolutions exactly: **`1280×720 @ 30fps`** for the briefing fil
 
 ### 5.4 In-game presentation & Optic Array 3D site
 
+> **Superseded for placement:** the Optic Array is now a blueprint players place on the grid (see [rts.md](rts.md)). The fixed map site and `/api/tick` described in this document no longer exist.
+
 - **3D map site (mathematically verified):** place `camera` at **`site(4, 0, 0.9)`** in [src/factory-map.ts](../src/factory-map.ts) (replaces the earlier `site(6, 7, 0.9)` draft, which fell outside the `startView` frustum at `y=[87.9, 137.2]`).
   - Verified inside `startView` across all 7 [factory-world.test.ts](../src/factory-world.test.ts) viewports: `x ∈ [66.3, 77.9]`, `y ∈ [55.9, 75.6]`.
   - Mirrors `database` vertically at `1150×560` (`database (71.1, 31.4)` vs `camera (71.1, 73.0)`), stays >10% clear of the `bus` marker `(60.5, 62.0)`, and has zero overlap with the CPU die, Bus ring (`2.59` world units clear), RAM corner banks, GPU Bus, GPU, or any trunk route.

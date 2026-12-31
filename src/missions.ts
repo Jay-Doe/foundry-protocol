@@ -1,10 +1,11 @@
 import type { FoundryState, RunTelemetry } from './foundry-core';
-import type { FactorySite } from './factory-map';
+import type { Order } from './rts-core';
 
 export const MAX_SOURCE_BYTES = 16_384;
 const MAX_FILES = 24;
 const MAX_PROJECT_BYTES = 40_960;
 export const SYSTEM_API_PATH = 'src/system.ts';
+export const COMMANDER_PATH = 'src/commander.ts';
 export const isProjectPath = (path: string) => path === 'README.md' || /^src\/[a-z][a-z0-9-]{0,30}\.ts$/.test(path);
 
 export const missions = [
@@ -13,7 +14,6 @@ export const missions = [
     name: 'Boot Core 0',
     concept: 'Single-core ALU & clock cycles',
     file: 'src/cpu.ts',
-    device: 'cpu' as FactorySite,
     brief: 'Node 0 has a 4-core CPU die at the center, but at boot only Core 0 is powered on (3 cycles). No System Bus, no RAM, no Database, no GPU yet. Feed Core 0’s ALU its first raw expression.',
     edit: 'Update the exported expression so Core 0 computes (14 * 3) + 6 instead of 14 * 3.',
     hint: 'Press i in Vim to edit, add + 6 after 14 * 3, press Esc (or Ctrl+[) for Normal mode, then :wq to save and exit. Run bun run src/cpu.ts.',
@@ -33,12 +33,11 @@ export const missions = [
     name: 'Unlock all 4 CPU cores',
     concept: 'Multi-core die & cycle capacity',
     file: 'src/cores.ts',
-    device: 'cpu' as FactorySite,
     brief: 'A single core only gives you 3 clock cycles—not enough to drive a bus, memory, and external hardware. Cores 1, 2, and 3 sit right beside Core 0 on the center die. Wake all three to expand Node 0 from 3 cycles to 12 cycles.',
     edit: 'Call wakeCore(1), wakeCore(2), and wakeCore(3) so all 4 center CPU cores come online and export the active core count.',
     hint: 'Add wakeCore(2); and wakeCore(3); right after wakeCore(1); and export the final call result (4). Each wake uses 1 of Core 0’s 3 cycles.',
     gate: '4/4 center cores online · cycle budget expands 3 → 12',
-    success: 'All 4 CPU cores online! Node 0 now has 12 clock cycles—unlock the encircling System Bus next so the cores can move data off-die.',
+    success: 'All 4 CPU cores online! You can now run or build four things at once—unlock the System Bus next so the cores can move data off-die.',
     starter: [
       'import { wakeCore } from "./system.ts";',
       '',
@@ -55,16 +54,15 @@ export const missions = [
     name: 'Unlock the System Bus',
     concept: 'Bus channels, transfers & TS contracts',
     file: 'src/bus.ts',
-    device: 'bus' as FactorySite,
-    brief: 'Your 4 CPU cores are trapped on-die until you energize the System Bus ring encircling them. A bus carries Address (where), Data (bits), and Control (READ/WRITE) lines—and every transfer costs cycles. In TypeScript, static types define the wire shape so bits are never misread.',
-    edit: 'Configure the bus ring with 16 addressBits, 64 dataBits, and "rw" control, write 48 to address 0, then READ address 0 back over the bus.',
+    brief: 'Your 4 CPU cores are trapped on-die until you energize the System Bus. A bus carries Address (where), Data (bits), and Control (READ/WRITE) lines—and every transfer costs cycles. In TypeScript, static types define the wire shape so bits are never misread.',
+    edit: 'Configure the bus with 16 addressBits, 64 dataBits, and "rw" control, write 48 to address 0, then READ address 0 back over the bus.',
     hint: 'Update configureBus to { addressBits: 16, dataBits: 64, control: "rw" }, call busTransfer({ address: 0, op: "WRITE", data: 48 }), and export busTransfer({ address: 0, op: "READ" }).',
-    gate: 'Bus ring configured (16b addr / 64b data / rw) + WRITE→READ loopback 48',
-    success: 'System Bus ring online around the 4-core CPU! Now bits can cross off-die to power the encircling RAM ring.',
+    gate: 'Bus configured (16b addr / 64b data / rw) + WRITE→READ loopback 48',
+    success: 'System Bus blueprint unlocked—press B, B on the map and drag tiles out from the CPU. Everything else you build must touch it.',
     starter: [
       'import { busTransfer, configureBus } from "./system.ts";',
       '',
-      '// The System Bus encircles the CPU die with Address, Data, and Control lines.',
+      '// The System Bus links the CPU die to other hardware with Address, Data, and Control lines.',
       '// TypeScript interfaces enforce the exact bit-contract carried on those wires.',
       '// 1. Fix configureBus: addressBits = 16, dataBits = 64, control = "rw".',
       '// 2. Send a WRITE frame (address: 0, data: 48), then READ address 0 back.',
@@ -76,17 +74,16 @@ export const missions = [
   },
   {
     id: 'ram-unlock',
-    name: 'Unlock encircling RAM',
+    name: 'Unlock RAM',
     concept: 'Variables & volatile memory',
     file: 'src/ram.ts',
-    device: 'ram' as FactorySite,
-    brief: 'With the System Bus live around the CPU, you can now address the RAM banks encircling the bus. Declaring a TypeScript variable (const/let) writes a typed 64-bit value over the bus into RAM so the CPU can reuse it without recomputing—until process exit wipes RAM.',
+    brief: 'With the System Bus live, the CPU can address RAM banks attached to it. Declaring a TypeScript variable (const/let) writes a typed 64-bit value over the bus into RAM so the CPU can reuse it without recomputing—until process exit wipes RAM.',
     edit: 'Store 12 * 4 in baseSignal, then read baseSignal from RAM to compute doubledSignal (baseSignal * 2) and offsetSignal (baseSignal + 10).',
     hint: 'Set baseSignal to 12 * 4, doubledSignal to baseSignal * 2, and offsetSignal to baseSignal + 10. Reference baseSignal directly so values read from RAM over the bus.',
     gate: '3 typed RAM bindings · reuse baseSignal (48, 96, 58) · volatile flush',
-    success: 'RAM ring online around the CPU and System Bus. Variables allocate fast local memory that flushes automatically on exit.',
+    success: 'RAM Bank blueprint unlocked—press B then R to place 8 GB beside a bus tile. Bigger jobs start arriving once it is online.',
     starter: [
-      '// With the System Bus live, declaring variables allocates typed slots in the encircling RAM ring.',
+      '// With the System Bus live, declaring variables allocates typed slots in RAM.',
       '// Store 12 * 4 in baseSignal once, then read baseSignal from RAM',
       '// to compute doubledSignal (baseSignal * 2) and offsetSignal (baseSignal + 10).',
       '',
@@ -101,7 +98,6 @@ export const missions = [
     name: 'Define compute functions',
     concept: 'Math functions & call stack',
     file: 'src/functions.ts',
-    device: 'cpu' as FactorySite,
     brief: 'A mathematical function maps each allowed input to one output: f(x) -> y. Under the hood, calling a function transfers a stack frame over the System Bus into RAM, executes instructions on the CPU cores, returns the output, and pops the frame.',
     edit: 'Implement calibrate(raw) to return raw * 2 + 4, and amplify(raw) to call calibrate(raw) and multiply its result by 3.',
     hint: 'Inside calibrate, return raw * 2 + 4. Inside amplify, compose it by returning calibrate(raw) * 3. The runner verifies both across 4 inputs.',
@@ -127,7 +123,6 @@ export const missions = [
     name: 'Cross an external boundary',
     concept: 'Boundaries, APIs & math contracts',
     file: 'src/boundary.ts',
-    device: 'database' as FactorySite,
     brief: 'RAM lives inside your process; external devices like Databases, GPUs, and remote nodes sit across an API boundary. Crossing a boundary requires a mathematical contract defining valid inputs (domain), preconditions, guaranteed outputs (codomain), and rejections.',
     edit: 'Complete validateRequest to check target === "database", protocol === 2, and voltage 1..12, then send a valid PortRequest to open the Database Storage Bus.',
     hint: 'In validateRequest, return req.target === "database" && req.protocol === 2 && req.voltage >= 1 && req.voltage <= 12. Update request so protocol is 2 and voltage is 6.',
@@ -159,12 +154,11 @@ export const missions = [
     name: 'Persist state in the database',
     concept: 'Volatile RAM vs. durable state',
     file: 'src/database.ts',
-    device: 'database' as FactorySite,
-    brief: 'Your encircling RAM wipes to zero every time a process exits. Durable state must cross the Storage Bus into the Database. The runner will execute your program twice in two separate fresh processes to prove state survives.',
+    brief: 'RAM wipes to zero every time a process exits. Durable state must cross the Storage Bus into the Database. The runner will execute your program twice in two separate fresh processes to prove state survives.',
     edit: 'Replace the volatile RAM counter in recordBoot with db.get("boot-count"), add 1, save it with db.set("boot-count", next), and return next.',
     hint: 'Use const current = db.get("boot-count") ?? 0; const next = current + 1; return db.set("boot-count", next); so Process 2 reads the value persisted by Process 1.',
     gate: '"boot-count" survives across 2 fresh processes (RAM wiped)',
-    success: 'Database online. State now survives process restarts across the Storage Bus.',
+    success: 'Storage blueprint unlocked—press B then D. State now survives process restarts, and io jobs can run.',
     starter: [
       'import { db } from "./system.ts";',
       '',
@@ -186,7 +180,6 @@ export const missions = [
     name: 'Run sequential workloads',
     concept: 'Dependencies & 12-cycle CPU ceiling',
     file: 'src/cpu-worker.ts',
-    device: 'cpu' as FactorySite,
     brief: 'Sequential chains where step i depends on step i - 1 must execute step-by-step on the CPU cores. Process each ledger delta via cpu.compute (1 cycle each) and persist the final balance to the Database.',
     edit: 'Inside applyLedger, update balance with cpu.compute(() => balance + delta) for each delta, then store the result under "ledger-balance".',
     hint: 'Replace balance = balance with balance = cpu.compute(() => balance + delta). Each step spends 1 CPU cycle; 5 deltas + 1 db.set = 6/12 cycles.',
@@ -216,12 +209,11 @@ export const missions = [
     name: 'Wire the GPU Bus & GPU',
     concept: 'PCIe GPU Bus, SIMD lanes & pure kernels',
     file: 'src/gpu-kernel.ts',
-    device: 'gpu' as FactorySite,
     brief: 'A 16-reading parallel burst overflows your 12-cycle CPU. First open the dedicated GPU PCIe Bus (protocol 4, voltage 12), provision the 4-lane GPU, write a pure stateless VRAM kernel, and pay the flat 2-cycle GPU Bus transfer cost to clear all 16 readings in 4 SIMD waves.',
     edit: 'Open the GPU Bus with requestPort({ target: "gpu", protocol: 4, voltage: 12 }), provision("gpu"), implement kernel(sample) => sample * 2 + 1, dispatch via gpu.map, and save "gpu-batch-sum".',
     hint: 'Call requestPort({ target: "gpu", protocol: 4, voltage: 12 }); before provision("gpu"); return sample * 2 + 1 in kernel; and set const calibrated = gpu.map(readings, kernel);.',
     gate: 'GPU PCIe Bus + 4 SIMD lanes online · 16 readings in 4 waves · sum = 164',
-    success: 'GPU Bus & 4-lane GPU online! 16 readings cleared in 4 parallel waves for only 2 CPU dispatch cycles.',
+    success: 'GPU blueprint unlocked—press B then G. 16 readings cleared in 4 parallel waves for only 2 CPU dispatch cycles.',
     starter: [
       'import { db, gpu, provision, requestPort } from "./system.ts";',
       '',
@@ -248,14 +240,13 @@ export const missions = [
   {
     id: 'scheduler',
     name: 'Route mixed workloads',
-    concept: 'GPU suitability & live network RTS',
+    concept: 'GPU suitability & job scheduling',
     file: 'src/scheduler.ts',
-    device: 'gpuBus' as FactorySite,
-    brief: 'Not everything is suitable for the GPU: small batches waste PCIe GPU Bus dispatch cycles, sequential chains cannot parallelize, and DB I/O cannot run in VRAM. Route each Workload to the right hardware to flip Node 0 into live RTS mode and energize the network trunks toward the scattered peer nodes.',
+    brief: 'Not everything is suitable for the GPU: small batches waste PCIe GPU Bus dispatch cycles, sequential chains cannot parallelize, and DB I/O cannot run in VRAM. Route each Workload to the right hardware. The same rules decide which jobs your commander should send where.',
     edit: 'Implement executeWorkload(job): use GPU only for parallel-batch jobs with >= 4 items (x * 2); run small, tiny batches, sequential chains, and DB I/O on the CPU.',
     hint: 'small: sum cpu.compute(() => v * 2). sequential: fold deltas with cpu.compute(() => acc + d). io: db.set(job.key, (db.get(job.key) ?? 0) + job.delta). parallel-batch: if job.values.length >= 4 use gpu.map(job.values, x => x * 2) and sum; else run cpu.compute(() => v * 2).',
     gate: '5 mixed jobs ≤ 12 CPU cycles · 0 unsuitable GPU calls',
-    success: 'Node 0 controller active! Continuous real-time RTS tick loop is LIVE—zoom out to inspect the scattered peer nodes and distributed systems waiting on the network.',
+    success: 'Scheduler verified! CPU Die blueprint unlocked—press B then C on the map to add 4 cores, 4 DIMM slots and 20 PCIe lanes.',
     starter: [
       'import { cpu, db, gpu, type Workload } from "./system.ts";',
       '',
@@ -286,14 +277,13 @@ export const missions = [
     name: 'Open the Optic Array',
     concept: 'Frames, pixels & row-major indexing',
     file: 'src/optic.ts',
-    device: 'camera' as FactorySite,
     track: 'vision' as const,
     stageGate: 'stage1' as const,
     brief: 'A computer does not see shapes—it sees a flat array of numbers paired with a layout contract (width × height, 0..255 grayscale). Index (x, y) lives at y * width + x. Open the Optic Array bus (protocol 6, 12V), capture a frame, and compute mean brightness.',
     edit: 'Open the Vision Bus with requestPort({ target: "vision", protocol: 6, voltage: 12 }), call provision("vision"), capture frame 101, and implement meanBrightness(frame) returning Math.round(sum / pixels.length).',
     hint: 'Call requestPort({ target: "vision", protocol: 6, voltage: 12 }); and provision("vision"); before vision.capture(101);. Loop y=0..height-1, x=0..width-1 reading frame.pixels[y * frame.width + x].',
     gate: 'Vision Bus + capture + mean brightness verified on 3 frames ≤ 4 cycles',
-    success: 'Optic Array online! Node 0 can now read raw pixel buffers—next, feel why per-pixel CPU loops saturate the 12-cycle budget.',
+    success: 'Optic Array blueprint unlocked (B then O)! Node 0 can now read raw pixel buffers—next, feel why per-pixel CPU loops saturate the 12-cycle budget.',
     starter: [
       'import { provision, requestPort, vision, type Frame } from "./system.ts";',
       '',
@@ -316,7 +306,6 @@ export const missions = [
     name: 'Threshold & histogram (CPU)',
     concept: 'Per-pixel CPU cost & saturation',
     file: 'src/histogram.ts',
-    device: 'cpu' as FactorySite,
     track: 'vision' as const,
     stageGate: 'stage1' as const,
     brief: 'Scanning pixels on the CPU costs 1 cycle per 8 pixels. One 8×8 pass consumes 8 of your 12 cycles; a second pass would need 16 and overflow the node. Compute both a 16-bin histogram and threshold count (>= 128) in a single cpu.scan pass.',
@@ -350,7 +339,6 @@ export const missions = [
     name: 'Per-pixel kernel on GPU',
     concept: 'Point ops & SIMD offload',
     file: 'src/pixel-kernel.ts',
-    device: 'gpu' as FactorySite,
     track: 'vision' as const,
     stageGate: 'stage1' as const,
     brief: 'Point operations transform every pixel independently—the textbook GPU workload. Replace the 8-cycle CPU scan with a pure kernel dispatched across 4 SIMD lanes for a flat 2-cycle GPU Bus transfer cost.',
@@ -376,7 +364,6 @@ export const missions = [
     name: 'Edges with a stencil',
     concept: '3×3 convolution, Sobel & halo',
     file: 'src/edges.ts',
-    device: 'gpu' as FactorySite,
     track: 'vision' as const,
     stageGate: 'stage1' as const,
     brief: 'Edge detection needs each pixel’s 3×3 neighborhood, not just the pixel alone. gpu.stencil supplies a Window3x3 tuple with edge-replicated border halos (costing +1 halo transfer cycle) so pure kernels can compute Sobel Gx and Gy gradients.',
@@ -408,7 +395,6 @@ export const missions = [
     name: 'Find the blobs',
     concept: 'Connected components (sequential CPU)',
     file: 'src/blobs.ts',
-    device: 'cpu' as FactorySite,
     track: 'vision' as const,
     stageGate: 'stage4' as const,
     brief: 'Labelling connected objects via flood-fill/BFS is inherently sequential: deciding which region a pixel joins depends on its already-visited neighbors. Keep it on the CPU and return axis-aligned bounding boxes sorted by (y, x).',
@@ -438,7 +424,6 @@ export const missions = [
     name: 'Frame stream backpressure',
     concept: 'Bounded FIFO queue & drop policies',
     file: 'src/stream.ts',
-    device: 'camera' as FactorySite,
     track: 'vision' as const,
     stageGate: 'stage4' as const,
     brief: 'Cameras emit frames on a clock (10 fps), even when downstream processing stalls. A bounded FIFO queue caps memory and latency: drop-oldest sheds stale frames for fresh vision; drop-newest preserves older events.',
@@ -470,7 +455,6 @@ export const missions = [
     name: 'Classify the contacts',
     concept: 'Features, centroids & held-out accuracy',
     file: 'src/classify.ts',
-    device: 'cpu' as FactorySite,
     track: 'vision' as const,
     stageGate: 'stage6' as const,
     brief: 'Turn segmented blobs into contact labels (debris, drone, intruder) using simple, inspectable features: area, aspect ratio (w / h), and edge density. Train a deterministic nearest-centroid classifier and pass held-out evaluation on 30 contacts you never see.',
@@ -528,10 +512,16 @@ export function starterFiles(): ProjectFiles {
     'README.md': [
       '# foundry_protocol — Node 0 Systems Manual',
       '',
-      'You start at the center of Node 0 with only CPU Core 0 online (1 of 4 cores, 3 cycles).',
-      'Pass real TypeScript engineering gates to unlock all 4 cores, the encircling System Bus,',
-      'encircling RAM, Database Storage Bus, GPU PCIe Bus & GPU, and then expand across scattered',
-      'peer nodes and shared distributed systems.',
+      'You start on an empty board with one CPU die and only Core 0 awake.',
+      'Passing TypeScript engineering gates unlocks blueprints. You place them on the grid, and',
+      'every core, GB of RAM, GPU and PCIe lane is a resource that is either free or busy.',
+      '',
+      'Map keys (click the map first, or press Esc in the terminal):',
+      '  B, then B/R/D/G/C/O   build Bus, RAM, Storage (disk), GPU, CPU die or Optic array',
+      '  1-8                   start a waiting job on a core (Shift: on a GPU)',
+      '  X                     demolish or cancel the selected structure',
+      '  A                     deploy or recall your commander',
+      '  P                     pause the clock',
       '',
       'Terminal workflow:',
       '  ls src                list project files',
@@ -539,11 +529,27 @@ export function starterFiles(): ProjectFiles {
       '  bun run src/cpu.ts    execute and verify against Node 0 hardware telemetry',
       '  lesson                open the current mission lesson',
       '  docs [term]           open systems & TypeScript glossary',
-      '  rts pause | resume    control the continuous RTS tick loop (unlocked after Mission 10)',
+      '  deploy [file]         run a script every second as autopilot (default src/commander.ts)',
+      '  recall                stop the autopilot',
+      '  rts status | pause | resume | step | reset',
+      '',
+      'Commander API (import { game } from "./system.ts"):',
+      '  game.jobs                          waiting jobs: { id, kind, items, ram, ticksLeft }',
+      '  game.cores | ram | gpus | lanes    each { free, used, total } (also game.dimms)',
+      '  game.run(job, { on, cores })       on: "cpu" | "gpu"; extra cores only help parallel jobs',
+      '  game.build(kind, column, row)      kind: bus ram storage gpu cpu optic; top-left tile',
+      '  game.findSite(kind)                nearest valid tile, or undefined',
+      '  game.canBuild(...) | game.remove(id) | game.structures | game.tech | game.sla | game.tick',
+      '  Every order returns { ok: true } or { ok: false, reason }.',
+      '',
+      'Costs that depend on your layout:',
+      '  - RAM, Storage and GPU transfers take 1 tick per 3 bus tiles to the nearest CPU die',
+      '  - A GPU job holds its core for the transfer only, then runs 4 items per tick',
+      '  - Each CPU die provides 4 DIMM slots and 20 PCIe lanes (GPU x8, Storage x4, Optic x4)',
       '',
       'Hardware API (import from "./system.ts", unlocked progressively):',
       '  wakeCore(1 | 2 | 3)                                             wake sibling CPU cores (1 cycle each)',
-      '  configureBus({ addressBits: 16, dataBits: 64, control: "rw" })  energize encircling System Bus (1 cycle)',
+      '  configureBus({ addressBits: 16, dataBits: 64, control: "rw" })  energize the System Bus (1 cycle)',
       '  busTransfer({ address, op: "WRITE" | "READ", data? })           transfer a typed frame on the Bus (1 cycle)',
       '  requestPort({ target: "database", protocol: 2, voltage: 1..12 }) open Database Storage Bus (1 cycle)',
       '  db.get(key) / db.set(key, value) / db.keys()                    persistent Database I/O (1 cycle)',
@@ -560,6 +566,26 @@ export function starterFiles(): ProjectFiles {
       '',
     ].join('\n'),
   };
+  files[COMMANDER_PATH] = [
+    'import { game } from "./system.ts";',
+    '',
+    '// Your commander. "deploy" runs this file once per second against the live node.',
+    '// Try "bun run src/commander.ts" to issue its orders once.',
+    '',
+    'for (const job of game.jobs) {',
+    '  // First come, first served, one core each. Ideas for a better scheduler:',
+    '  // - start the job with the fewest ticksLeft first',
+    '  // - send "parallel-batch" and "frame" jobs to a free GPU: game.run(job, { on: "gpu" })',
+    '  // - split a batch across idle cores: game.run(job, { cores: game.cores.free })',
+    '  if (game.cores.free === 0) break;',
+    '  game.run(job);',
+    '}',
+    '',
+    '// Scripts can build too:',
+    '// const site = game.findSite("ram");',
+    '// if (site && game.ram.free < 2) game.build("ram", site.column, site.row);',
+    '',
+  ].join('\n');
   for (const mission of missions) files[mission.file] = mission.starter;
   return files;
 }
@@ -581,12 +607,13 @@ export interface RunResult {
   matched?: boolean;
   foundry?: FoundryState;
   telemetry?: RunTelemetry;
+  /** Orders a script issued through `game`. */
+  orders?: Order[];
 }
 
-export interface TickResult {
-  waveNumber: number;
+export interface CommanderResult {
   ok: boolean;
+  stdout: string;
   stderr: string;
-  foundry: FoundryState;
-  telemetry: RunTelemetry;
+  orders: Order[];
 }

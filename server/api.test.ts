@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { missions, starterFiles, type RunResult, type TickResult } from '../src/missions';
+import { COMMANDER_PATH, missions, starterFiles, type CommanderResult, type RunResult } from '../src/missions';
 import { initialFoundry } from '../src/foundry-core';
-import { createRunHandler, createTickHandler } from './api';
+import { initialWorld, techOf } from '../src/rts-core';
+import { createCommanderHandler, createRunHandler } from './api';
 
 const mission = missions[0];
 const origin = 'http://localhost:3000';
@@ -32,6 +33,7 @@ void test('rejects foreign origins, unsupported commands, and invalid project fi
   expect((await run(request({ ...payload, files: { 'src/cpu.ts': 'a'.repeat(16_385) } }))).status).toBe(400);
   expect((await run(request({ ...payload, files: { 'src/system.ts': '' } }))).status).toBe(400);
   expect((await run(request({ ...payload, foundry: { ...payload.foundry, cyclesLeft: -1 } }))).status).toBe(400);
+  expect((await run(request({ ...payload, world: { version: 1 } }))).status).toBe(400);
 });
 
 void test('allows one active command and releases the slot', async () => {
@@ -48,34 +50,21 @@ void test('allows one active command and releases the slot', async () => {
   expect((await run(request(payload))).status).toBe(200);
 });
 
-void test('gates /api/tick behind the realtime engineering unlock', async () => {
-  const tickResult: TickResult = {
-    waveNumber: 2,
-    ok: true,
-    stderr: '',
-    foundry: { ...initialFoundry(), cpuCores: 4, cyclesLeft: 12, realtime: true, wavesSettled: 2 },
-    telemetry: {
-      cpuCyclesUsed: 10,
-      cpuCyclesBudget: 12,
-      cpuCoresActive: 4,
-      busTransfers: [],
-      gpuDispatchCycles: 2,
-      gpuItems: 16,
-      gpuWaves: 4,
-      gpuUnsuitableCalls: 0,
-      ramSlots: [],
-      ramFlushed: true,
-      dbReads: 1,
-      dbWrites: 1,
-      stackCalls: 0,
-      workloads: [],
-      overload: false,
-    },
-  };
-  const tick = createTickHandler(3000, async () => tickResult);
-  expect((await tick(request({ files: starterFiles(), foundry: initialFoundry(), waveNumber: 2 }, '/api/tick'))).status).toBe(400);
-  const active = { ...initialFoundry(), cpuCores: 4, cyclesLeft: 12, realtime: true };
-  const ok = await tick(request({ files: starterFiles(), foundry: active, waveNumber: 2 }, '/api/tick'));
+void test('runs a deployed commander only with a saved script and a valid world', async () => {
+  const result: CommanderResult = { ok: true, stdout: '', stderr: '', orders: [{ type: 'remove', id: 2 }] };
+  const world = initialWorld(techOf(initialFoundry()));
+  const deploy = createCommanderHandler(3000, async (files, file, foundry, received) => {
+    expect(file).toBe(COMMANDER_PATH);
+    expect(received).toEqual(world);
+    return result;
+  });
+  const body = { files: starterFiles(), file: COMMANDER_PATH, foundry: initialFoundry(), world };
+  const send = (change: object, site = origin) => deploy(request({ ...body, ...change }, '/api/commander', site));
+  expect((await send({}, 'https://other.invalid')).status).toBe(403);
+  expect((await send({ file: 'src/missing.ts' })).status).toBe(400);
+  expect((await send({ file: 'README.md' })).status).toBe(400);
+  expect((await send({ world: { ...world, structures: [] } })).status).toBe(400);
+  const ok = await send({});
   expect(ok.status).toBe(200);
-  expect(await ok.json()).toEqual(tickResult);
+  expect(await ok.json()).toEqual(result);
 });

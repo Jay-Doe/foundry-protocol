@@ -3,7 +3,8 @@ import path from 'node:path';
 import workspace from '../index.html';
 import { migrateFoundry, type FoundryState } from '../src/foundry-core';
 import { validProject, type MissionId, type ProjectFiles } from '../src/missions';
-import { createRunHandler, createTickHandler } from './api';
+import { validWorld } from '../src/rts-core';
+import { createCommanderHandler, createRunHandler } from './api';
 
 const requestedPort = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 65_535) {
@@ -47,9 +48,20 @@ async function writeDiskWorkspace(payload: PersistedWorkspace) {
   }
 }
 
+/** Saved apart from the project because it changes every few seconds. */
+async function readDiskWorld() {
+  if (!dataDir) return null;
+  try {
+    const world: unknown = JSON.parse(await readFile(path.join(dataDir, 'world.json'), 'utf8'));
+    return validWorld(world) ? world : null;
+  } catch {
+    return null;
+  }
+}
+
 let actualPort = requestedPort;
 const runHandler = createRunHandler(() => actualPort);
-const tickHandler = createTickHandler(() => actualPort);
+const commanderHandler = createCommanderHandler(() => actualPort);
 
 function isLocalOrigin(request: Request, port: number) {
   const origins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
@@ -77,7 +89,30 @@ const server = Bun.serve({
       }),
     },
     '/api/run': { POST: runHandler },
-    '/api/tick': { POST: tickHandler },
+    '/api/commander': { POST: commanderHandler },
+    '/api/world': {
+      GET: async request => {
+        if (!isLocalOrigin(request, actualPort)) {
+          return Response.json({ error: 'Forbidden origin.' }, { status: 403 });
+        }
+        return Response.json({ world: await readDiskWorld() });
+      },
+      POST: async request => {
+        if (!isLocalOrigin(request, actualPort)) {
+          return Response.json({ error: 'Forbidden origin.' }, { status: 403 });
+        }
+        if (!dataDir) return Response.json({ ok: true });
+        try {
+          const world: unknown = await request.json();
+          if (!validWorld(world)) return Response.json({ error: 'Invalid world snapshot.' }, { status: 400 });
+          await mkdir(dataDir, { recursive: true });
+          await writeFile(path.join(dataDir, 'world.json'), JSON.stringify(world), 'utf8');
+          return Response.json({ ok: true });
+        } catch {
+          return Response.json({ error: 'Could not persist the world.' }, { status: 500 });
+        }
+      },
+    },
     '/api/project': {
       GET: async request => {
         if (!isLocalOrigin(request, actualPort)) {

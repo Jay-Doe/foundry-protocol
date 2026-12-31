@@ -1,6 +1,7 @@
-import { missions, validProject, type ProjectFiles } from '../src/missions';
-import { validFoundry, type FoundryState } from '../src/foundry-core';
-import { allowedCommand, runLiveWaveTick, runWorkspaceCommand, RunnerUnavailable } from './runner';
+import { isProjectPath, missions, validProject } from '../src/missions';
+import { validFoundry } from '../src/foundry-core';
+import { validWorld } from '../src/rts-core';
+import { allowedCommand, runCommander, runWorkspaceCommand, RunnerUnavailable } from './runner';
 
 const MAX_BODY_BYTES = 160 * 1024;
 const error = (message: string, status: number) => Response.json({ error: message }, { status });
@@ -55,6 +56,8 @@ export function createRunHandler(portOrGetter: number | (() => number), run = ru
         body.command.length > 120) {
       return error('Invalid command or project exceeds the workspace limits.', 400);
     }
+    const world: unknown = 'world' in body ? body.world : undefined;
+    if (world !== undefined && !validWorld(world)) return error('Invalid world snapshot.', 400);
     const mission = missions.find(item => item.id === body.missionId);
     if (!mission) return error('Unknown mission.', 400);
     const command = allowedCommand(body.command);
@@ -63,7 +66,7 @@ export function createRunHandler(portOrGetter: number | (() => number), run = ru
 
     running = true;
     try {
-      return Response.json(await run(mission, body.files, command, body.foundry));
+      return Response.json(await run(mission, body.files, command, body.foundry, world));
     } catch (issue) {
       if (issue instanceof RunnerUnavailable) return error(issue.message, 503);
       console.error('Local runner request failed', issue);
@@ -74,42 +77,40 @@ export function createRunHandler(portOrGetter: number | (() => number), run = ru
   };
 }
 
-export function createTickHandler(
+/** Runs the deployed commander. It has its own slot so autopilot never blocks the terminal. */
+export function createCommanderHandler(
   portOrGetter: number | (() => number),
-  tick = runLiveWaveTick,
+  run = runCommander,
 ) {
   const getPort = typeof portOrGetter === 'function' ? portOrGetter : () => portOrGetter;
-  let ticking = false;
+  let running = false;
 
-  return async function handleTick(request: Request) {
+  return async function handleCommander(request: Request) {
     if (!checkOrigin(request, getPort)) {
-      return error('Open the local workspace to run live ticks.', 403);
+      return error('Open the local workspace to deploy a commander.', 403);
     }
     if (request.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json') {
-      return error('Expected a JSON tick payload.', 415);
+      return error('Expected a JSON payload.', 415);
     }
 
     const body = await readBody(request);
-    if (!body || typeof body !== 'object' || !('files' in body) || !('foundry' in body) ||
-        !('waveNumber' in body) || !validProject(body.files as ProjectFiles) ||
-        !validFoundry(body.foundry as FoundryState) ||
-        typeof body.waveNumber !== 'number' || !Number.isInteger(body.waveNumber) || body.waveNumber < 1) {
-      return error('Invalid live tick request.', 400);
+    if (!body || typeof body !== 'object' || !('files' in body) || !('file' in body) ||
+        !('foundry' in body) || !('world' in body) || !validProject(body.files) ||
+        typeof body.file !== 'string' || !body.file.endsWith('.ts') || !isProjectPath(body.file) ||
+        !Object.hasOwn(body.files, body.file) || !validFoundry(body.foundry) || !validWorld(body.world)) {
+      return error('Invalid commander request.', 400);
     }
-    if (!(body.foundry as FoundryState).realtime) {
-      return error('Real-time RTS loop unlocks after Mission 10.', 400);
-    }
-    if (ticking) return error('Previous tick is still running.', 429);
+    if (running) return error('The previous commander run is still going.', 429);
 
-    ticking = true;
+    running = true;
     try {
-      return Response.json(await tick(body.files as ProjectFiles, body.foundry as FoundryState, body.waveNumber));
+      return Response.json(await run(body.files, body.file, body.foundry, body.world));
     } catch (issue) {
       if (issue instanceof RunnerUnavailable) return error(issue.message, 503);
-      console.error('Live RTS tick failed', issue);
-      return error('The live RTS tick could not finish.', 500);
+      console.error('Commander run failed', issue);
+      return error('The commander could not finish.', 500);
     } finally {
-      ticking = false;
+      running = false;
     }
   };
 }

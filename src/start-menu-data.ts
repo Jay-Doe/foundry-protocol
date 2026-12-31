@@ -20,7 +20,7 @@ export const languageTracks: readonly LanguageTrack[] = [
     name: 'TypeScript',
     status: 'available',
     tagline: 'Modern web standard · Static type system · Runs locally with Bun',
-    summary: 'Start from 1 of 4 CPU cores on Node 0—unlock all 4 cores, the encircling System Bus, encircling RAM, functions, API boundaries, Database, GPU Bus & GPU, and expand across scattered network nodes.',
+    summary: 'Start with one CPU core on an empty board. Pass TypeScript gates to unlock the System Bus, RAM, Storage, GPUs and more CPUs, place them on the grid, and script the whole node.',
     highlights: [
       'Brief history from JS (1995) to TypeScript (2012)',
       'Static types act as checked bus, hardware & API contracts',

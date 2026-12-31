@@ -2,8 +2,28 @@ import { centerView, startView, zoomView, type MapView } from './factory-camera'
 
 export type Navigate = (change: (view: MapView) => MapView) => void;
 
-export function bindMapNavigation(element: HTMLCanvasElement, navigate: Navigate) {
+/** Pointer actions on the grid. Positions are CSS pixels from the top left of the map. */
+export interface PointerTools {
+  hover: (x: number, y: number) => void;
+  leave: () => void;
+  /** A press and release without dragging. `keep` is true while Shift is held. */
+  tap: (x: number, y: number, keep: boolean) => void;
+  /** When set, dragging draws with the active tool instead of panning. */
+  stroke?: (x: number, y: number, start: boolean) => void;
+  cancel: () => void;
+}
+
+const DRAG_THRESHOLD = 5;
+
+export function bindMapNavigation(element: HTMLCanvasElement, navigate: Navigate, tools?: { readonly current: PointerTools }) {
   const pointers = new Map<number, PointerEvent>();
+  let drawing: number | undefined;
+  let press: PointerEvent | undefined;
+
+  function local(event: PointerEvent) {
+    const bounds = element.getBoundingClientRect();
+    return [event.clientX - bounds.left, event.clientY - bounds.top] as const;
+  }
 
   function gesture() {
     const points = pointers.values();
@@ -17,13 +37,29 @@ export function bindMapNavigation(element: HTMLCanvasElement, navigate: Navigate
   }
 
   function pointerDown(event: PointerEvent) {
-    if (event.button !== 0 || pointers.size >= 2) return;
+    if (event.button !== 0 || pointers.size >= 2 || drawing !== undefined) return;
     element.setPointerCapture(event.pointerId);
+    if (tools?.current.stroke && !pointers.size) {
+      drawing = event.pointerId;
+      tools.current.stroke(...local(event), true);
+      return;
+    }
+    press = pointers.size ? undefined : event;
     pointers.set(event.pointerId, event);
   }
 
   function pointerMove(event: PointerEvent) {
+    tools?.current.hover(...local(event));
+    if (event.pointerId === drawing) {
+      tools?.current.stroke?.(...local(event), false);
+      return;
+    }
     if (!pointers.has(event.pointerId)) return;
+    // Ignore jitter until the press clearly becomes a drag, so clicks still land.
+    if (tools && press) {
+      if (Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < DRAG_THRESHOLD) return;
+      press = undefined;
+    }
     const before = gesture();
     pointers.set(event.pointerId, event);
     const after = gesture();
@@ -39,6 +75,25 @@ export function bindMapNavigation(element: HTMLCanvasElement, navigate: Navigate
 
   function release(event: PointerEvent) {
     pointers.delete(event.pointerId);
+    if (drawing === event.pointerId) drawing = undefined;
+  }
+
+  function pointerUp(event: PointerEvent) {
+    const tapped = press?.pointerId === event.pointerId;
+    press = undefined;
+    release(event);
+    if (tapped) tools?.current.tap(...local(event), event.shiftKey);
+  }
+
+  function pointerCancel(event: PointerEvent) {
+    press = undefined;
+    release(event);
+  }
+
+  function contextMenu(event: Event) {
+    if (!tools) return;
+    event.preventDefault();
+    tools.current.cancel();
   }
 
   function wheel(event: WheelEvent) {
@@ -68,9 +123,11 @@ export function bindMapNavigation(element: HTMLCanvasElement, navigate: Navigate
   const { signal } = controller;
   element.addEventListener('pointerdown', pointerDown, { signal });
   element.addEventListener('pointermove', pointerMove, { signal });
-  element.addEventListener('lostpointercapture', release, { signal });
-  element.addEventListener('pointercancel', release, { signal });
-  element.addEventListener('pointerup', release, { signal });
+  element.addEventListener('lostpointercapture', pointerCancel, { signal });
+  element.addEventListener('pointercancel', pointerCancel, { signal });
+  element.addEventListener('pointerup', pointerUp, { signal });
+  element.addEventListener('pointerleave', () => tools?.current.leave(), { signal });
+  element.addEventListener('contextmenu', contextMenu, { signal });
   element.addEventListener('wheel', wheel, { passive: false, signal });
   element.addEventListener('keydown', keydown, { signal });
   return () => controller.abort();

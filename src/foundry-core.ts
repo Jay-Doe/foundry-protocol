@@ -380,14 +380,14 @@ export function applyFoundryCall(session: ProgramSession, call: unknown): unknow
 
     case 'configureBus': {
       if (state.cpuCores < MAX_CPU_CORES) {
-        throw new Error('Unlock all 4 CPU cores in Mission 02 before initializing the System Bus ring.');
+        throw new Error('Unlock all 4 CPU cores in Mission 02 before initializing the System Bus.');
       }
       if (call.length !== 2 || !arg1 || typeof arg1 !== 'object' || Array.isArray(arg1)) {
         throw new Error('Bus contract violation: configureBus expects a BusConfig object.');
       }
       const cfg = arg1 as Partial<BusConfig>;
       if (cfg.addressBits !== 16) {
-        throw new Error('Bus contract rejected: addressBits must be 16 to address the encircling RAM ring.');
+        throw new Error('Bus contract rejected: addressBits must be 16 to address RAM.');
       }
       if (cfg.dataBits !== 64) {
         throw new Error('Bus contract rejected: dataBits must be 64 to carry TypeScript 64-bit numbers.');
@@ -395,14 +395,14 @@ export function applyFoundryCall(session: ProgramSession, call: unknown): unknow
       if (cfg.control !== 'rw') {
         throw new Error('Bus contract rejected: control channel must be "rw" (read/write).');
       }
-      spendCycles(session, 1, 'System Bus ring initialization');
+      spendCycles(session, 1, 'System Bus initialization');
       state.bus = true;
       return { ok: true, addressBits: 16, dataBits: 64, control: 'rw' } satisfies BusStatus;
     }
 
     case 'busTransfer': {
       if (!state.bus) {
-        throw new Error('System Bus ring is offline. Call configureBus first.');
+        throw new Error('System Bus is offline. Call configureBus first.');
       }
       if (call.length !== 2 || !arg1 || typeof arg1 !== 'object' || Array.isArray(arg1)) {
         throw new Error('Bus frame violation: busTransfer expects { address, op, data? }.');
@@ -626,31 +626,4 @@ export function applyFoundryCall(session: ProgramSession, call: unknown): unknow
     default:
       throw new Error(`Unknown system API call: ${name}`);
   }
-}
-
-export function generateLiveWave(waveNumber: number): Workload[] {
-  const seed = (waveNumber * 2654435761) >>> 0;
-  const pick = (offset: number, min: number, span: number) => min + (((seed >>> offset) ^ (waveNumber * 31 + offset)) % span);
-
-  const smallLen = pick(0, 2, 2); // 2 or 3
-  const smallValues = Array.from({ length: smallLen }, (_, i) => pick(i * 3 + 2, 2, 9));
-
-  const seqLen = pick(6, 2, 2); // 2 or 3
-  const seqDeltas = Array.from({ length: seqLen }, (_, i) => pick(i * 4 + 5, 1, 11) - 4);
-  const seqSeed = pick(10, 10, 40);
-
-  const batchLen = pick(12, 12, 13); // 12..24 parallel items (would overload 12-cycle 4-core CPU!)
-  const batchValues = Array.from({ length: batchLen }, (_, i) => 1 + ((seed + i * 7 + waveNumber) % 9));
-
-  const wave: Workload[] = [
-    { id: `ctrl-${waveNumber}`, kind: 'small', values: smallValues },
-    { id: `seq-${waveNumber}`, kind: 'sequential', seed: seqSeed, deltas: seqDeltas },
-    { id: `audit-${waveNumber}`, kind: 'io', key: 'live-waves', delta: 1 },
-    { id: `sensor-${waveNumber}`, kind: 'parallel-batch', values: batchValues },
-  ];
-
-  if (waveNumber % 2 === 0 && smallLen + seqLen <= 5) {
-    wave.push({ id: `mini-${waveNumber}`, kind: 'parallel-batch', values: [pick(16, 2, 7), pick(20, 3, 7)] });
-  }
-  return wave;
 }
