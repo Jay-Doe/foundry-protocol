@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowRightIcon, BookOpenIcon, BooksIcon, CaretDownIcon, CaretRightIcon, CheckIcon, CircuitryIcon, CompassIcon, HouseIcon, LightbulbIcon, LockSimpleIcon, PlayCircleIcon } from '@phosphor-icons/react';
+import { BooksIcon, HouseIcon } from '@phosphor-icons/react';
 import '@fontsource/barlow/latin-400.css';
 import '@fontsource/barlow/latin-500.css';
 import '@fontsource/barlow/latin-600.css';
@@ -14,7 +14,8 @@ import { Factory } from './factory';
 import { devVisionFoundry, initialFoundry, type RunTelemetry } from './foundry-core';
 import { LessonDeck } from './lesson-deck';
 import { lessons } from './lessons';
-import { Onboarding, shouldShowTour } from './onboarding';
+import { MissionPanel } from './mission-panel';
+import { Onboarding } from './onboarding';
 import { loadProjectFromStorage, normalizeProject, STORAGE_KEY, type ProjectState } from './project-state';
 import { VisionBriefing } from './vision-briefing';
 import { VisionPanel } from './vision-panel';
@@ -43,6 +44,8 @@ import './styles.css';
 const number = (index: number) => String(index + 1).padStart(2, '0');
 const say = (text: string, tone: Entry['tone'] = 'normal'): Entry[] => [{ text, tone }];
 const VISION_START_INDEX = missions.findIndex(m => m.id === 'vision-optic');
+const missionLabel = (index: number) =>
+  isVisionMission(missions[index]!) ? `V${index - VISION_START_INDEX + 1}` : number(index);
 
 function loadProject(): ProjectState {
   try {
@@ -62,7 +65,9 @@ function App() {
   const [hasEnteredCampaign, setHasEnteredCampaign] = useState(() =>
     !shouldShowStartMenu(undefined, project.completed.length),
   );
-  const [tourOpen, setTourOpen] = useState(shouldShowTour);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [missionOpen, setMissionOpen] = useState(false);
+  const [hintFor, setHintFor] = useState<MissionId>();
   const [lessonId, setLessonId] = useState<MissionId>();
   const [visionBriefingOpen, setVisionBriefingOpen] = useState(false);
   const [visionPanelOpen, setVisionPanelOpen] = useState(false);
@@ -76,7 +81,6 @@ function App() {
 
   const terminalInput = useRef<HTMLInputElement>(null);
   const editor = useRef<EditorHandle>(null);
-  const hint = useRef<HTMLDetailsElement>(null);
 
   const mission = missions[project.index]!;
   const done = project.completed.includes(mission.id);
@@ -229,7 +233,8 @@ function App() {
       return [];
     }
     if (command === 'hint') {
-      if (hint.current) hint.current.open = true;
+      setHintFor(mission.id);
+      setMissionOpen(true);
       return say(mission.hint, 'system');
     }
     if (command === 'lesson') {
@@ -452,55 +457,6 @@ function App() {
         />
       ) : (
         <>
-          <header className="topbar">
-            <div className="topbar-inner">
-              <button type="button" className="wordmark wordmark-button" aria-label="Open start menu" onClick={() => setMenuStage('languages')}>
-                <span className="logo-mark"><CircuitryIcon size={23} weight="duotone" /></span><span>foundry<span>_</span>protocol</span>
-              </button>
-              <div className="campaign">
-                <span>{isVisionMission(mission) ? 'TYPESCRIPT · OPTIC ARRAY' : 'TYPESCRIPT · STAGE 1'}</span>
-                <strong>{isVisionMission(mission) ? 'Computer Vision' : 'Build Node 0'}</strong>
-              </div>
-              <div className="top-progress" aria-label={`${project.completed.length} of ${missions.length} engineering gates passed`}>
-                <span>GATES</span>
-                <div className="progress-bars" aria-hidden="true">{missions.map((item, index) => <i key={item.id} className={index < project.completed.length ? 'filled' : ''} />)}</div>
-                <strong>{project.completed.length}/{missions.length}</strong>
-              </div>
-              <div className="topbar-actions">
-                <button type="button" aria-label="Start menu" onClick={() => setMenuStage('languages')}>
-                  <HouseIcon size={17} /><span>Menu</span>
-                </button>
-                <button type="button" aria-label="Why TypeScript briefing" onClick={() => setMenuStage('typescript-intro')}>
-                  <PlayCircleIcon size={17} /><span>Why TS</span>
-                </button>
-                <button type="button" aria-label="Documentation" aria-haspopup="dialog" onClick={() => setDocsQuery('')}>
-                  <BooksIcon size={18} /><span>Docs</span>
-                </button>
-                <button type="button" aria-label="Interface tour" aria-haspopup="dialog" onClick={() => setTourOpen(true)}>
-                  <CompassIcon size={17} /><span>Tour</span>
-                </button>
-              </div>
-            </div>
-            {devMode && (
-              <div className="dev-strip" role="region" aria-label="Developer Vision testing controls">
-                <span className="dev-badge">DEV</span>
-                {[1, 2, 3, 4, 5, 6, 7].map(step => (
-                  <button
-                    key={step}
-                    type="button"
-                    className={mission.id === missions[VISION_START_INDEX + step - 1]?.id ? 'is-active' : ''}
-                    onClick={() => jumpToVision(step)}
-                  >
-                    V{step}
-                  </button>
-                ))}
-                <button type="button" onClick={() => setVisionBriefingOpen(true)}>Briefing</button>
-                <button type="button" onClick={() => setVisionPanelOpen(p => !p)}>Panel</button>
-                <button type="button" onClick={() => setProject(previous => ({ ...previous, foundry: devVisionFoundry(true) }))}>Unlock all</button>
-                <button type="button" onClick={resetWorkspace}>Reset</button>
-              </div>
-            )}
-          </header>
           <main className="shell">
             <Factory
               rts={rts}
@@ -509,82 +465,56 @@ function App() {
               framesProcessed={project.foundry.framesProcessed}
               visionActive={visionPanelOpen}
               onOpenVisionPanel={() => setVisionPanelOpen(prev => !prev)}
-            />
-            <aside className="quest-rail" aria-label="Missions" data-tour="brief">
-              <section className="brief" aria-labelledby="mission-title">
-                <div className="brief-tag"><span>MISSION {number(project.index)}</span><i /> {mission.concept}</div>
-                <h2 id="mission-title">{mission.name}</h2>
-                <p>{mission.edit}</p>
-                <div className="mission-target">
-                  <span>{done ? 'Gate passed' : 'Engineering gate'}</span><code>{mission.gate}</code>
-                </div>
-                <button type="button" className="lesson-trigger" aria-haspopup="dialog" aria-label={`Open lesson on ${lessons[mission.id].title}`} onClick={() => setLessonId(mission.id)}>
-                  <BookOpenIcon size={17} /> <span>Open lesson</span> <CaretRightIcon size={14} />
-                </button>
-                <details className="quest-details" key={mission.id}>
-                  <summary>Mission steps <CaretDownIcon size={12} /></summary>
-                  <p>{mission.brief}</p>
-                  <ol className="objectives" aria-label="Mission instructions">
-                    <li><span className={`step${edited || done ? ' checked' : ''}`}>{edited || done ? <CheckIcon size={12} weight="bold" /> : '1'}</span><div><strong>Open and edit</strong><code>vim {mission.file}</code></div></li>
-                    <li><span className={`step${attempted.includes(mission.id) || done ? ' checked' : ''}`}>{attempted.includes(mission.id) || done ? <CheckIcon size={12} weight="bold" /> : '2'}</span><div><strong>Save and verify</strong><span>Use <code>:wq</code> in Vim, then run</span><code>bun run {mission.file}</code></div></li>
-                  </ol>
-                </details>
-                <details className="quest-details hint" key={mission.id + '-hint'} ref={hint}>
-                  <summary><LightbulbIcon size={16} /> Show hint <CaretDownIcon size={12} /></summary>
-                  <p>{mission.hint}</p>
-                </details>
-                {nextAvailable && <div className="next-command"><ArrowRightIcon size={16} /> Continue with <code>mission next</code></div>}
-              </section>
-              <details className="mission-list quest-details">
-                <summary>Mission log <CaretDownIcon size={12} /></summary>
-                <ol>
-                  {missions.map((item, index) => {
-                    const unlocked = isMissionUnlocked(index);
-                    const label = isVisionMission(item) ? `V${index - VISION_START_INDEX + 1}` : number(index);
-                    return (
-                      <li key={item.id} aria-current={index === project.index ? 'step' : undefined}>
-                        <span>{label}</span>
-                        {devMode ? (
-                          <button
-                            type="button"
-                            className="mission-jump-btn"
-                            onClick={() => {
-                              if (isVisionMission(item)) jumpToVision(index - VISION_START_INDEX + 1);
-                              else setProject(prev => ({ ...prev, index }));
-                            }}
-                          >
-                            {item.name}
-                          </button>
-                        ) : (
-                          <strong>{item.name}</strong>
-                        )}
-                        {project.completed.includes(item.id)
-                          ? <CheckIcon size={14} aria-label="Complete" />
-                          : !unlocked
-                            ? <LockSimpleIcon size={14} aria-label="Locked" />
-                            : <span className="available-dot" aria-label="Available" />}
-                      </li>
-                    );
-                  })}
-                </ol>
-              </details>
-            </aside>
+              missionOpen={missionOpen}
+              missionReady={nextAvailable}
+              onToggleMission={() => setMissionOpen(open => !open)}
+              actions={<>
+                {saveUnavailable && !desktopMode && <span className="save-warning"
+                  title="Local storage is unavailable. Keep this window open to retain your progress.">Not saving</span>}
+                <button type="button" className="hud-button" aria-haspopup="dialog" onClick={() => setDocsQuery('')}><BooksIcon size={13} /> Docs</button>
+                <button type="button" className="hud-button" onClick={() => setMenuStage('languages')}><HouseIcon size={13} /> Menu</button>
+              </>}
+            >
+              {missionOpen && (
+                <MissionPanel
+                  index={project.index}
+                  completed={project.completed}
+                  edited={edited}
+                  attempted={attempted.includes(mission.id)}
+                  hintOpen={hintFor === mission.id}
+                  label={missionLabel}
+                  isUnlocked={isMissionUnlocked}
+                  onHint={open => setHintFor(open ? mission.id : undefined)}
+                  onLesson={() => setLessonId(mission.id)}
+                  onTour={() => {
+                    // The panel would cover the parts of the map the tour points at.
+                    setMissionOpen(false);
+                    setTourOpen(true);
+                  }}
+                  onWhyTypeScript={() => setMenuStage('typescript-intro')}
+                  onJump={devMode ? index => {
+                    if (isVisionMission(missions[index]!)) jumpToVision(index - VISION_START_INDEX + 1);
+                    else setProject(previous => ({ ...previous, index }));
+                  } : undefined}
+                  onClose={() => setMissionOpen(false)}
+                >
+                  {devMode && (
+                    <div className="dev-strip" role="region" aria-label="Developer testing controls">
+                      <span className="dev-badge">DEV</span>
+                      <button type="button" onClick={() => setVisionBriefingOpen(true)}>Vision briefing</button>
+                      <button type="button" onClick={() => setProject(previous => ({ ...previous, foundry: devVisionFoundry(true) }))}>Unlock all</button>
+                      <button type="button" onClick={resetWorkspace}>Reset</button>
+                    </div>
+                  )}
+                </MissionPanel>
+              )}
+            </Factory>
             <section className="workspace" aria-label="Workspace">
               <div className="workspace-grid">
                 <Editor ref={editor} key={`${file}:${openFile !== undefined}`} file={file} source={code} active={openFile !== undefined}
                   onSave={source => saveFile(file, source)} onClose={closeEditor} />
                 <Terminal inputRef={terminalInput} busy={busy} onCommand={onCommand} />
               </div>
-              <footer className="workspace-status">
-                <span>
-                  {desktopMode
-                    ? 'Desktop app · Native Vim · Local Bun disk workspace'
-                    : saveUnavailable
-                      ? 'Local storage unavailable. Keep this window open to retain your progress.'
-                      : 'Local Bun workspace · Run bun run desktop for native Vim'}
-                </span>
-                <span><kbd>Shift+T</kbd> Terminal <i /> <kbd>Shift+E</kbd> Editor</span>
-              </footer>
             </section>
           </main>
           {tourOpen && <Onboarding file={file} onClose={finished => {

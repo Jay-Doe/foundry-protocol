@@ -5,7 +5,7 @@ export type Entry = { tone: 'system' | 'command' | 'normal' | 'error' | 'success
 
 const initialEntries: Entry[] = [
   { tone: 'system', text: 'Node 0 · one CPU die, Core 0 awake · local Bun runtime' },
-  { tone: 'normal', text: 'vim src/cpu.ts starts the first gate. deploy runs src/commander.ts as autopilot. help lists the rest.' },
+  { tone: 'normal', text: 'Press I on the map (Esc leaves the terminal) for your mission and the tutorial. vim src/cpu.ts starts the first gate. deploy runs src/commander.ts as autopilot. help lists the rest.' },
 ];
 
 export function Terminal({ inputRef, busy, onCommand }: {
@@ -51,7 +51,7 @@ export function Terminal({ inputRef, busy, onCommand }: {
     <section className="terminal-panel" aria-label="Bun terminal" data-tour="terminal">
       <header className="pane-head">
         <span className="terminal-title"><TerminalWindowIcon size={16} /> Terminal</span>
-        <span className="terminal-profile"><i /> Bun shell</span>
+        <span className="terminal-profile"><i /> Bun shell · Shift+T</span>
       </header>
       <div className="terminal-log" ref={log} role="log" aria-label="Terminal output">
         {entries.map((entry, index) => <div key={index} className={`log-${entry.tone}`}>{entry.text}</div>)}

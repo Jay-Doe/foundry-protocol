@@ -163,7 +163,7 @@ Right now [desktop/main.cjs](../desktop/main.cjs) computes `isDev = process.env.
        - `v2–v7`: same plus `visionBus: true`, `vision: true` (so you can jump straight to pixels, stencils, blobs, stream, or classifier).
      - `dev state reset` — clears workspace back to Mission 01 boot state for clean regression checks.
      - `dev intro` — replays the `1280×720` Vision Manim briefing overlay on demand.
-   - Compact header **`DEV` strip** (rendered only when `devMode` is `true`): quick pills `V1 · V2 · V3 · V4 · V5 · V6 · V7`, `Briefing`, `Panel`, and `Reset` — plus a dev toggle to test the `Vision` panel against sample visible-seed traces immediately.
+   - *Superseded: the dev controls now sit in the mission panel (`I`), and its mission log jumps to any mission.* Compact header **`DEV` strip** (rendered only when `devMode` is `true`): quick pills `V1 · V2 · V3 · V4 · V5 · V6 · V7`, `Briefing`, `Panel`, and `Reset` — plus a dev toggle to test the `Vision` panel against sample visible-seed traces immediately.
    - Because presets only set valid `FoundryState` fields, [server/api.ts](../server/api.ts) (`createRunHandler` / `createTickHandler`) needs **zero** security relaxation.
 
 ## 5. Manim design & in-game presentation

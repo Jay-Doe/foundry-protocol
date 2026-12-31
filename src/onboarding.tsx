@@ -2,18 +2,6 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CompassIcon } from '@phosphor-icons/react';
 import { placeTour } from './tour-layout';
 
-const storageKey = 'foundry_protocol.tour.v4';
-
-export function shouldShowTour() {
-  try { return localStorage.getItem(storageKey) !== 'seen'; }
-  catch { return true; }
-}
-
-function rememberTour() {
-  try { localStorage.setItem(storageKey, 'seen'); }
-  catch { /* The tour can still be dismissed in this tab. */ }
-}
-
 export function Onboarding({ file, onClose }: {
   file: string;
   onClose: (finished: boolean) => void;
@@ -23,7 +11,7 @@ export function Onboarding({ file, onClose }: {
     { target: 'resources', title: 'Hardware is your economy', copy: <>There is no money. Every core, GB of <strong>RAM</strong>, <strong>GPU</strong> and PCIe lane is either free or busy. Building something keeps cores busy too.</> },
     { target: 'factory', title: 'Build from the keyboard', copy: <>Click the map, then press <kbd>B</kbd> for the build menu and a second key to choose: <kbd>B</kbd> bus, <kbd>R</kbd> RAM, <kbd>D</kbd> storage, <kbd>G</kbd> GPU, <kbd>C</kbd> CPU. Every device must touch the System Bus, and longer runs cost time.</> },
     { target: 'console', title: 'Run jobs, then automate them', copy: <>Press <kbd>1</kbd>–<kbd>8</kbd> to start a waiting job on a core, or hold <kbd>Shift</kbd> for a GPU. Press <kbd>A</kbd> to let <code>src/commander.ts</code> do it for you, then make that script smarter.</> },
-    { target: 'brief', title: 'Pass gates to unlock blueprints', copy: <>Each mission checks real code. Passing it unlocks more cores or a new structure. Open <strong>Mission steps</strong> for commands or <strong>Open lesson</strong> for slides.</> },
+    { target: 'brief', title: 'Pass gates to unlock blueprints', copy: <>Each mission checks real code. Passing it unlocks more cores or a new structure. Press <kbd>I</kbd> on the map, or this button, for your mission, its lesson and this tutorial.</> },
     { target: 'editor', title: 'Edit in native Vim', copy: <>Open a file with <code>vim {file}</code> or <kbd>Shift+E</kbd>. Press <kbd>i</kbd> to insert, <kbd>Esc</kbd> or <kbd>Ctrl+[</kbd> for Normal mode, <kbd>Ctrl+r</kbd> to redo, and <code>:wq</code> to save and exit.</> },
     { target: 'terminal', title: 'Run locally with Bun', copy: <>From Vim Normal mode, press <kbd>Shift+T</kbd> to focus the terminal. Run <code>bun run {file}</code> to execute and verify live hardware telemetry on your own machine.</> },
   ];
@@ -81,7 +69,6 @@ export function Onboarding({ file, onClose }: {
   }, [step.target]);
 
   function dismiss(finished: boolean) {
-    rememberTour();
     modal.current?.close();
     onClose(finished);
   }

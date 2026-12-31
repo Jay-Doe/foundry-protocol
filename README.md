@@ -12,6 +12,7 @@ See [docs/rts.md](docs/rts.md) for the rules and costs.
 | `1`–`8` | Start a waiting job on a core (hold `Shift` for a GPU) |
 | `A` | Deploy or recall `src/commander.ts` |
 | `X` | Demolish or cancel the selected structure |
+| `I` | Show or hide the mission, lesson and tutorial (also the button at the top right) |
 | `P` / `Esc` | Pause / back |
 
 Keys go to the map unless you are typing. Press `Esc` in the terminal to return to them.
@@ -40,7 +41,7 @@ bun start
 ## Gameplay & Workflow
 
 1. Select **TypeScript** in the Start Menu and watch the narrated **"Why TypeScript?"** Manim briefing, then enter **Node 0**.
-2. Open the first file with `vim src/cpu.ts` (or press **Shift+E**). Press `i` to insert, `Esc` or `Ctrl+[` for Normal mode, `Ctrl+r` to redo, and `:wq` (or `:x`) to save and return to the terminal.
+2. Press `I` on the map for your mission, its lesson and the interface tutorial. Then open the first file with `vim src/cpu.ts` (or press **Shift+E**). Press `i` to insert, `Esc` or `Ctrl+[` for Normal mode, `Ctrl+r` to redo, and `:wq` (or `:x`) to save and return to the terminal.
 3. Press **Shift+T** from Vim Normal mode to focus the terminal while keeping your draft open.
 4. Run `bun run src/cpu.ts` to execute your code on the local Bun runtime and inspect live hardware telemetry.
 5. Use `lesson`, `hint`, `docs [term]`, `missions`, and `mission next` from the terminal at any time.

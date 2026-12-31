@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   CpuIcon,
   EyeIcon,
@@ -6,6 +6,7 @@ import {
   GaugeIcon,
   GraphicsCardIcon,
   HardDrivesIcon,
+  InfoIcon,
   PlugsConnectedIcon,
   RobotIcon,
   TargetIcon,
@@ -41,7 +42,8 @@ function anchor({ column, row }: Tile, kind?: StructureKind): Tile {
   return { column: Math.round(column - (width - 1) / 2), row: Math.round(row - (height - 1) / 2) };
 }
 
-export function Factory({ rts, interactive, animationsPaused, framesProcessed, visionActive, onOpenVisionPanel }: {
+export function Factory({ rts, interactive, animationsPaused, framesProcessed, visionActive, onOpenVisionPanel,
+  missionOpen, missionReady, onToggleMission, actions, children }: {
   rts: RtsSession;
   /** False while a dialog or the start menu covers the map. */
   interactive: boolean;
@@ -49,6 +51,14 @@ export function Factory({ rts, interactive, animationsPaused, framesProcessed, v
   framesProcessed: number;
   visionActive: boolean;
   onOpenVisionPanel: () => void;
+  missionOpen: boolean;
+  /** The current gate has passed and the next mission can start. */
+  missionReady: boolean;
+  onToggleMission: () => void;
+  /** Extra buttons for the corner of the map. */
+  actions: ReactNode;
+  /** The mission panel, shown under the corner buttons while open. */
+  children?: ReactNode;
 }) {
   const { world, alerts, paused, speed, commander, commanderNote, issue, notify } = rts;
   const [mode, setMode] = useState<Mode>({ type: 'idle' });
@@ -149,6 +159,11 @@ export function Factory({ rts, interactive, animationsPaused, framesProcessed, v
     }
     if (event.shiftKey) return;
     const key = event.key.toLowerCase();
+    if (key === 'i' || (key === 'escape' && missionOpen && mode.type === 'idle')) {
+      event.preventDefault();
+      onToggleMission();
+      return;
+    }
     const kind = mode.type === 'idle' ? undefined : buildOrder.find(item => blueprints[item].key === key);
     const command = key === 'escape' ? commands.back
       : kind ? () => commands.choose(kind)
@@ -205,17 +220,24 @@ export function Factory({ rts, interactive, animationsPaused, framesProcessed, v
             <h1 id="factory-heading">NODE 0</h1>
           </div>
           <div className="hud-status-stack">
-            <dl className="resource-bar" data-tour="resources">
-              {meters.map(({ label, icon: MeterIcon, meter, unit, hint }) => (
-                <div key={label} title={hint} className={!meter.total ? 'is-none' : !meter.free ? 'is-spent' : undefined}>
-                  <MeterIcon size={16} /><dt>{label}</dt><dd>{meter.free}<small>/{meter.total}{unit}</small></dd>
+            <div className="hud-top">
+              <dl className="resource-bar" data-tour="resources">
+                {meters.map(({ label, icon: MeterIcon, meter, unit, hint }) => (
+                  <div key={label} title={hint} className={!meter.total ? 'is-none' : !meter.free ? 'is-spent' : undefined}>
+                    <MeterIcon size={16} /><dt>{label}</dt><dd>{meter.free}<small>/{meter.total}{unit}</small></dd>
+                  </div>
+                ))}
+                <div title="Recent jobs finished before their deadline" className={rating !== undefined && rating < 80 ? 'is-spent' : undefined}>
+                  <TargetIcon size={16} /><dt>SLA</dt><dd>{rating === undefined ? '—' : `${rating}%`}</dd>
                 </div>
-              ))}
-              <div title="Recent jobs finished before their deadline" className={rating !== undefined && rating < 80 ? 'is-spent' : undefined}>
-                <TargetIcon size={16} /><dt>SLA</dt><dd>{rating === undefined ? '—' : `${rating}%`}</dd>
-              </div>
-              <div title="Jobs completed on time"><GaugeIcon size={16} /><dt>Done</dt><dd>{world.completed}</dd></div>
-            </dl>
+                <div title="Jobs completed on time"><GaugeIcon size={16} /><dt>Done</dt><dd>{world.completed}</dd></div>
+              </dl>
+              <button type="button" className={`mission-toggle${missionOpen ? ' is-open' : ''}${missionReady ? ' is-ready' : ''}`}
+                data-tour="brief" aria-label="Mission and tutorial" aria-keyshortcuts="I" aria-expanded={missionOpen} aria-controls="mission-panel"
+                title={missionReady ? 'Gate passed. Next mission ready (I)' : 'Mission and tutorial (I)'} onClick={onToggleMission}>
+                <InfoIcon size={16} /><kbd>I</kbd>
+              </button>
+            </div>
             <div className="hud-buttons">
               {commander && <span className="commander-state" title={commanderNote || commander}>
                 <RobotIcon size={13} weight="fill" /> {commander.replace('src/', '')}{commanderNote && `: ${commanderNote}`}</span>}
@@ -225,7 +247,9 @@ export function Factory({ rts, interactive, animationsPaused, framesProcessed, v
                 title="Open the Optic Array inspector" onClick={onOpenVisionPanel}>
                 <EyeIcon size={13} weight={world.tech.optic ? 'fill' : 'regular'} /> Vision{framesProcessed > 0 && ` · ${framesProcessed}`}
               </button>
+              {actions}
             </div>
+            {children}
           </div>
         </header>
         <ol className="alert-feed" aria-live="polite" aria-label="Alerts">
